@@ -26,6 +26,10 @@ jobs:
           output-method: ""
           fail-on-diff: "true"
 
+      - name: Show the documentation diff
+        if: failure()
+        run: git diff
+
   fmt:
     name: Terraform Fmt
     runs-on: ubuntu-latest
