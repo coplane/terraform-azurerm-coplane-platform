@@ -102,7 +102,7 @@ resource "terraform_data" "seed" {
     environment = {
       SEED           = local.seed
       SUBSCRIPTION   = local.subscription_id
-      RESOURCE_GROUP = data.azurerm_resource_group.platform.name
+      RESOURCE_GROUP = local.resource_groups.platform.name
       CLUSTER        = azurerm_kubernetes_cluster.this.name
     }
     command = <<-EOT

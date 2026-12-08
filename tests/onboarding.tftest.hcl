@@ -1,0 +1,227 @@
+# Plans against mocked providers, targeted at what these tests check: the mocks can't fill in
+# the kubelet identity AKS creates, which registry.tf grants AcrPull.
+
+mock_provider "azurerm" {
+  mock_resource "azurerm_kubernetes_cluster" {
+    defaults = {
+      id               = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-coplane/providers/Microsoft.ContainerService/managedClusters/coplane"
+      oidc_issuer_url  = "https://eastus2.oic.prod-aks.azure.com/tenant/cluster/"
+      kubelet_identity = [{ object_id = "00000000-0000-0000-0000-000000000005", client_id = "00000000-0000-0000-0000-000000000006", user_assigned_identity_id = "" }]
+    }
+  }
+
+  mock_data "azurerm_client_config" {
+    defaults = {
+      subscription_id = "00000000-0000-0000-0000-000000000001"
+      tenant_id       = "00000000-0000-0000-0000-000000000002"
+    }
+  }
+
+  mock_data "azurerm_resource_group" {
+    defaults = {
+      location = "eastus2"
+      id       = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-coplane"
+    }
+  }
+
+  mock_data "azurerm_user_assigned_identity" {
+    defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-coplane/providers/Microsoft.ManagedIdentity/userAssignedIdentities/coplane-x"
+      principal_id = "00000000-0000-0000-0000-000000000003"
+      client_id    = "00000000-0000-0000-0000-000000000004"
+    }
+  }
+
+  mock_data "azurerm_subnet" {
+    defaults = {
+      address_prefixes = ["10.20.1.0/24"]
+    }
+  }
+
+  mock_data "azurerm_virtual_network" {
+    defaults = {
+      address_space = ["10.20.0.0/16"]
+    }
+  }
+
+  mock_resource "azurerm_user_assigned_identity" {
+    defaults = {
+      id           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-coplane/providers/Microsoft.ManagedIdentity/userAssignedIdentities/coplane-x"
+      principal_id = "00000000-0000-0000-0000-000000000003"
+      client_id    = "00000000-0000-0000-0000-000000000004"
+    }
+  }
+}
+
+mock_provider "random" {}
+
+
+variables {
+  name               = "acme"
+  apps_domain        = "acme.apps.example.com"
+  kubernetes_version = "1.36"
+}
+
+run "template_onboarding_keeps_todays_resources" {
+  command = plan
+
+  plan_options {
+    target = [
+      azurerm_resource_group.this, azurerm_virtual_network.this, azurerm_subnet.nodes, azurerm_private_dns_zone.postgres,
+      azurerm_private_endpoint.this, azurerm_role_assignment.onboarding, azurerm_federated_identity_credential.push,
+      azurerm_container_registry.apps, azurerm_container_registry.platform, azurerm_cognitive_account.model,
+    ]
+  }
+
+
+  assert {
+    condition     = length(azurerm_virtual_network.this) == 1 && length(azurerm_subnet.nodes) == 1
+    error_message = "Without network the module creates the VNet and subnets."
+  }
+
+  assert {
+    condition     = length(azurerm_role_assignment.onboarding) == 0 && length(azurerm_resource_group.this) == 0 && length(azurerm_user_assigned_identity.onboarded) == 0
+    error_message = "With onboarding = template the module creates no groups, identities or onboarding grants."
+  }
+
+  assert {
+    condition     = length(azurerm_private_endpoint.this) == 0 && azurerm_container_registry.apps.public_network_access_enabled
+    error_message = "Without network the registries are public and have no private endpoints."
+  }
+
+  assert {
+    condition     = contains(keys(azurerm_federated_identity_credential.push), "bundle")
+    error_message = "CoPlane's platform publishes the bundle to a template-onboarded cluster."
+  }
+}
+
+run "landing_zone" {
+  command = plan
+
+  plan_options {
+    target = [
+      azurerm_resource_group.this, azurerm_virtual_network.this, azurerm_subnet.nodes, azurerm_private_dns_zone.postgres,
+      azurerm_private_endpoint.this, azurerm_role_assignment.onboarding, azurerm_federated_identity_credential.push,
+      azurerm_container_registry.apps, azurerm_container_registry.platform, azurerm_cognitive_account.model,
+    ]
+  }
+
+
+  variables {
+    onboarding                     = "terraform"
+    location                       = "eastus2"
+    contributor_role_definition_id = "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/11111111-1111-1111-1111-111111111111"
+    outbound_type                  = "userDefinedRouting"
+    registry_sku                   = "Premium"
+    apps_dns_zone_enabled          = false
+
+    network = {
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/spoke/subnets/aks"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/spoke/subnets/postgres"
+      ingress           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/spoke/subnets/agc"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/spoke/subnets/pe"
+      route_table_id    = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-spoke/providers/Microsoft.Network/routeTables/spoke"
+    }
+
+    private_dns_zone_ids = {
+      postgres = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.postgres.database.azure.com"
+      registry = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.azurecr.io"
+      blob     = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+    }
+  }
+
+  assert {
+    condition     = length(azurerm_virtual_network.this) == 0 && length(azurerm_private_dns_zone.postgres) == 0
+    error_message = "With network the module creates no VNet or private DNS zone."
+  }
+
+  assert {
+    condition     = toset(keys(azurerm_resource_group.this)) == toset(["apps", "delivery", "platform"])
+    error_message = "With the customer's network there's no network resource group."
+  }
+
+  assert {
+    condition     = toset(keys(azurerm_private_endpoint.this)) == toset(["apps-registry", "model", "platform-registry"])
+    error_message = "Both registries and the model account get private endpoints."
+  }
+
+  assert {
+    condition     = !azurerm_container_registry.apps.public_network_access_enabled && !azurerm_container_registry.platform.public_network_access_enabled && !azurerm_cognitive_account.model[0].public_network_access_enabled
+    error_message = "Registries and the model account have no public access in a customer's network."
+  }
+
+  assert {
+    condition     = length(azurerm_private_endpoint.this["model"].private_dns_zone_group) == 0 && length(azurerm_private_endpoint.this["apps-registry"].private_dns_zone_group) == 1
+    error_message = "An endpoint registers only in a zone the customer named."
+  }
+
+  assert {
+    condition = toset(keys(azurerm_role_assignment.onboarding)) == toset([
+      "aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "aso-grant-app-data", "aso-grant-model",
+      "aso-dns-postgres", "aso-dns-blob",
+      "cluster-nodes-subnet", "cluster-route-table",
+      "alb-configuration", "alb-reader", "alb-ingress-subnet",
+      "app-push", "bundle-push",
+    ])
+    error_message = "The onboarding grants are the documented set."
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "cluster-nodes-subnet", "cluster-route-table", "alb-ingress-subnet"] :
+      azurerm_role_assignment.onboarding[key].role_definition_id == var.contributor_role_definition_id
+    ])
+    error_message = "The customer's contributor role is used wherever Contributor would be."
+  }
+
+  assert {
+    condition = alltrue([
+      strcontains(azurerm_role_assignment.onboarding["aso-grant-app-data"].condition, "{ba92f5b4-2d11-453d-a403-e96b0029c9fe, 4633458b-17de-408a-b874-0445c86b69e6, b86a8fe4-44ce-4948-aee5-eccb2c155cd7}"),
+      strcontains(azurerm_role_assignment.onboarding["aso-grant-model"].condition, "{5e0bd9bd-7b93-4f28-af87-19fc36ad61bd}"),
+      strcontains(azurerm_role_assignment.onboarding["aso-grant-app-data"].condition, "PrincipalType] ForAnyOfAnyValues:StringEqualsIgnoreCase {'ServicePrincipal'}"),
+      !strcontains(azurerm_role_assignment.onboarding["aso-grant-app-data"].condition, "ROLE_IDS"),
+    ])
+    error_message = "ASO may grant only app data roles, and only to service principals."
+  }
+
+  assert {
+    condition     = length(azurerm_federated_identity_credential.push) == 0
+    error_message = "A customer's sync jobs sign in their own way: no GitHub credential by default."
+  }
+
+  assert {
+    condition     = alltrue([for endpoint in azurerm_private_endpoint.this : endpoint.subnet_id == var.network.private_endpoints])
+    error_message = "Private endpoints go in the customer's private endpoint subnet."
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.onboarding["aso-dns-postgres"].scope == var.private_dns_zone_ids.postgres && azurerm_role_assignment.onboarding["cluster-nodes-subnet"].scope == var.network.nodes
+    error_message = "Grants are scoped to the customer's own subnets and zones."
+  }
+}
+
+run "landing_zone_needs_premium_registries" {
+  command = plan
+
+  variables {
+    network = {
+      nodes             = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
+      postgres          = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/b"
+      ingress           = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/c"
+      private_endpoints = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/d"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p" }
+  }
+
+  expect_failures = [var.registry_sku]
+}
+
+run "terraform_onboarding_needs_location" {
+  command = plan
+
+  variables {
+    onboarding = "terraform"
+  }
+
+  expect_failures = [var.location]
+}

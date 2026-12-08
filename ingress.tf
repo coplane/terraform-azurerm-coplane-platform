@@ -6,8 +6,8 @@
 
 resource "azurerm_application_load_balancer" "this" {
   name                = var.name_prefix
-  location            = data.azurerm_resource_group.platform.location
-  resource_group_name = data.azurerm_resource_group.platform.name
+  location            = local.resource_groups.platform.location
+  resource_group_name = local.resource_groups.platform.name
   tags                = local.tags
 }
 
@@ -20,7 +20,7 @@ resource "azurerm_application_load_balancer_frontend" "apps" {
 resource "azurerm_application_load_balancer_subnet_association" "this" {
   name                         = "ingress"
   application_load_balancer_id = azurerm_application_load_balancer.this.id
-  subnet_id                    = azurerm_subnet.ingress.id
+  subnet_id                    = local.subnet_ids.ingress
   tags                         = local.tags
 }
 
@@ -30,8 +30,8 @@ resource "azurerm_application_load_balancer_subnet_association" "this" {
 
 resource "azurerm_web_application_firewall_policy" "apps" {
   name                = "${var.name_prefix}-waf"
-  location            = data.azurerm_resource_group.platform.location
-  resource_group_name = data.azurerm_resource_group.platform.name
+  location            = local.resource_groups.platform.location
+  resource_group_name = local.resource_groups.platform.name
   tags                = local.tags
 
   policy_settings {
@@ -50,7 +50,7 @@ resource "azurerm_web_application_firewall_policy" "apps" {
 resource "azurerm_application_load_balancer_security_policy" "apps" {
   name                               = "waf"
   application_load_balancer_id       = azurerm_application_load_balancer.this.id
-  location                           = data.azurerm_resource_group.platform.location
+  location                           = local.resource_groups.platform.location
   web_application_firewall_policy_id = azurerm_web_application_firewall_policy.apps.id
   tags                               = local.tags
 }
@@ -70,19 +70,34 @@ resource "azurerm_monitor_diagnostic_setting" "ingress" {
 
 # ─── App hostnames ───────────────────────────────────────────────────────────
 # Apps are served at <app>-<customer>[-<env>].<apps_domain>. The zone serves nothing until
-# it is delegated from its parent (output apps_name_servers).
+# it is delegated from its parent (output apps_name_servers). A customer that serves the
+# domain from its own DNS turns it off (apps_dns_zone_enabled).
 
 resource "azurerm_dns_zone" "apps" {
+  count = var.apps_dns_zone_enabled ? 1 : 0
+
   name                = var.apps_domain
-  resource_group_name = data.azurerm_resource_group.platform.name
+  resource_group_name = local.resource_groups.platform.name
   tags                = local.tags
 }
 
 resource "azurerm_dns_cname_record" "apps" {
+  count = var.apps_dns_zone_enabled ? 1 : 0
+
   name                = "*"
-  zone_name           = azurerm_dns_zone.apps.name
-  resource_group_name = data.azurerm_resource_group.platform.name
+  zone_name           = azurerm_dns_zone.apps[0].name
+  resource_group_name = local.resource_groups.platform.name
   ttl                 = 300
   record              = azurerm_application_load_balancer_frontend.apps.fully_qualified_domain_name
   tags                = local.tags
+}
+
+moved {
+  from = azurerm_dns_zone.apps
+  to   = azurerm_dns_zone.apps[0]
+}
+
+moved {
+  from = azurerm_dns_cname_record.apps
+  to   = azurerm_dns_cname_record.apps[0]
 }

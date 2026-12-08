@@ -5,10 +5,13 @@ counterpart of coplane/infra `modules/eks-platform`. Each cluster has its own ro
 calls this module with a few values; `examples/basic` is one. CoPlane's own roots live in
 coplane/infra `azure/customers/<customer>`.
 
-It runs after the customer's onboarding deployment (coplane/platform `onboarding/azure`),
-which creates the platform's resource groups and the identities whose roles CoPlane isn't
-allowed to grant, and grants those roles. This module finds them by `name_prefix`, which
-must match the deployment's `namePrefix`:
+By default (`onboarding = "template"`) it runs after the customer's onboarding deployment
+(coplane/platform `onboarding/azure`), which creates the platform's resource groups and the
+identities whose roles CoPlane isn't allowed to grant, and grants those roles. A customer
+whose own engineers apply the module can let it do that instead (see
+[Onboarding in Terraform](#onboarding-in-terraform)), and can put the cluster in its own
+network (see [Landing zone](#landing-zone)). This module finds the onboarding resources by
+`name_prefix`, which must match the deployment's `namePrefix`:
 
 | Created at onboarding | Used here for |
 |---|---|
@@ -83,6 +86,64 @@ terraform init \
 
 Tested on 18 November 2026 against a fresh onboarding deployment: init, applies, blob
 lease locking and versions all worked with Entra sign-in, and account-key access was refused.
+
+## Landing zone
+
+In a customer's landing zone the network team owns the VNet, its routes and its DNS. Set
+`network` to the customer's subnets and the module creates no VNet, subnets or DNS zones:
+
+| Subnet | For | The customer sets up |
+|---|---|---|
+| `nodes` | Cluster nodes (pods use overlay addresses) | A route table, with `outbound_type = "userDefinedRouting"` to send traffic through its firewall |
+| `postgres` | App databases | Delegation to `Microsoft.DBforPostgreSQL/flexibleServers` |
+| `ingress` | Application Gateway for Containers, at least a /24 | Delegation to `Microsoft.ServiceNetworking/trafficControllers` |
+| `private_endpoints` | Private endpoints for the registries, the model account and app resources | Nothing |
+
+All four must be in the provider's subscription. `private_dns_zone_ids` names the customer's
+central private DNS zones. `postgres` is required. Private endpoints register in `registry`,
+`openai`, `blob` and `vault`; leave a zone out where the customer's Azure Policy registers
+records itself. `aks` holds a private API server's name in the customer's DNS instead of a
+zone AKS creates.
+
+With `network` the registries (which must then be Premium) and the model account have
+public network access turned off and are reached through private endpoints. Nothing outside
+the network can push to them, so releases reach them through a sync job in the customer's
+environment. `apps_dns_zone_enabled = false` leaves out the public zone for `apps_domain`
+when the customer serves the domain from its own DNS.
+
+`platform_settings` then also carries `privateEndpointSubnetID` and the `blob` and `vault`
+zones, for the platform to put app resources behind private endpoints.
+
+## Onboarding in Terraform
+
+With `onboarding = "terraform"` and a `location`, the module creates the resource groups
+(`prevent_destroy`; no network group with `network`) and the identities itself, and grants
+each identity only what it needs, at the narrowest scope. CoPlane's own application gets no
+role. Whoever applies needs to create role assignments, for example Owner or Role Based
+Access Control Administrator on the subscription.
+
+`contributor_role_definition_id` replaces the built-in Contributor wherever it's granted. A
+customer can pass a restricted Contributor that can't write subnets, route tables or role
+assignments: every grant below works with one, since on a subnet it needs only to read and
+join.
+
+| Identity | Role | Scope |
+|---|---|---|
+| ASO (`<prefix>-aso`) | Contributor (or the customer's) | `rg-<prefix>-apps`, the Postgres subnet, the private endpoint subnet |
+| ASO | Role Based Access Control Administrator, with a condition: only Storage Blob Data Contributor, Key Vault Secrets User and Key Vault Secrets Officer, only to service principals | `rg-<prefix>-apps` |
+| ASO | Role Based Access Control Administrator, with a condition: only Cognitive Services OpenAI User, only to service principals | The model account |
+| ASO | Private DNS Zone Contributor | The `postgres`, `blob` and `vault` zones given |
+| Cluster (`<prefix>-cluster`) | Contributor (or the customer's) | The node subnet and its route table |
+| Cluster | Private DNS Zone Contributor | The `aks` zone, if given |
+| ALB controller (`<prefix>-alb`) | AppGw for Containers Configuration Manager, Reader | `rg-<prefix>` |
+| ALB controller | Contributor (or the customer's), for join | The ingress subnet |
+| cert-manager (`<prefix>-cert-manager`) | DNS Zone Contributor | The public app zone, if created |
+| App sync (`<prefix>-sync-apps`) | AcrPush | The app registry |
+| Platform sync (`<prefix>-sync-platform`) | AcrPush | The platform registry |
+
+The kubelet identity and Argo CD get AcrPull, and `cluster_admin_principal_ids` cluster
+admin, in either mode. The sync identities get no GitHub credential unless
+`app_push_subjects` or `bundle_push_subject` names one.
 
 ## CI
 
@@ -238,30 +299,36 @@ the app nodes and as the caller.
 
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
-| <a name="input_apps_domain"></a> [apps\_domain](#input\_apps\_domain) | Apps are served at <app>-<customer>[-<env>].<apps\_domain>, delegated from its parent zone by hand | `string` | n/a | yes |
+| <a name="input_apps_domain"></a> [apps\_domain](#input\_apps\_domain) | Apps are served at <app>-<customer>[-<env>].<apps\_domain> | `string` | n/a | yes |
 | <a name="input_kubernetes_version"></a> [kubernetes\_version](#input\_kubernetes\_version) | Kubernetes minor version, e.g. 1.36. Patches are applied automatically in the maintenance window | `string` | n/a | yes |
 | <a name="input_name"></a> [name](#input\_name) | The cluster's name in coplane/platform (clusters/<name>), e.g. acme | `string` | n/a | yes |
 | <a name="input_api_authorized_ip_ranges"></a> [api\_authorized\_ip\_ranges](#input\_api\_authorized\_ip\_ranges) | CIDRs that may reach a public Kubernetes API. Ignored for a private cluster | `list(string)` | `[]` | no |
 | <a name="input_app_node_pool"></a> [app\_node\_pool](#input\_app\_node\_pool) | Nodes for platform controllers and apps | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 6)<br/>  })</pre> | `{}` | no |
 | <a name="input_app_push_subjects"></a> [app\_push\_subjects](#input\_app\_push\_subjects) | GitHub OIDC subjects that may push app images and move release tags, by credential name. coplane's repos use GitHub's ID-based subjects, repo:coplane@167843566/<repo>@<repo id>:environment:<env> (coplane deploy prints them) | `map(string)` | `{}` | no |
+| <a name="input_apps_dns_zone_enabled"></a> [apps\_dns\_zone\_enabled](#input\_apps\_dns\_zone\_enabled) | Create a public DNS zone for apps\_domain, with a wildcard record to the ingress, to be delegated from its parent by hand. Turn it off when the customer serves the domain from its own DNS | `bool` | `true` | no |
 | <a name="input_argocd"></a> [argocd](#input\_argocd) | The Argo CD AKS extension: its pinned version, and whether to run Redis highly available (needs four nodes) | <pre>object({<br/>    extension_version = optional(string, "1.0.20")<br/>    high_availability = optional(bool, true)<br/>  })</pre> | `{}` | no |
 | <a name="input_bundle_push_subject"></a> [bundle\_push\_subject](#input\_bundle\_push\_subject) | GitHub OIDC subject that may publish the platform bundle. Default: coplane/platform's publish-config-<name> environment, by GitHub's ID-based subject | `string` | `null` | no |
 | <a name="input_cluster_admin_principal_ids"></a> [cluster\_admin\_principal\_ids](#input\_cluster\_admin\_principal\_ids) | Entra object IDs (users, groups or service principals) with cluster admin in Kubernetes | `list(string)` | `[]` | no |
+| <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO and the cluster get on their resource group and subnets, with onboarding = terraform. Default: the built-in Contributor. A customer can pass its own restricted Contributor | `string` | `null` | no |
 | <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
+| <a name="input_location"></a> [location](#input\_location) | Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups' | `string` | `null` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | How long control plane audit, sign-in, ingress and WAF logs are kept | `number` | `365` | no |
 | <a name="input_maintenance_window"></a> [maintenance\_window](#input\_maintenance\_window) | Weekly window in which AKS applies Kubernetes patches and node image updates. At least 4 hours | <pre>object({<br/>    day_of_week    = optional(string, "Sunday")<br/>    start_time     = optional(string, "02:00")<br/>    utc_offset     = optional(string, "+00:00")<br/>    duration_hours = optional(number, 4)<br/>  })</pre> | `{}` | no |
 | <a name="input_model"></a> [model](#input\_model) | The Azure OpenAI deployment apps call, or null for none. location defaults to the cluster's region | <pre>object({<br/>    location        = optional(string)<br/>    deployment_name = optional(string, "default")<br/>    name            = optional(string, "gpt-4.1-mini")<br/>    version         = optional(string, "2025-04-14")<br/>    sku             = optional(string, "GlobalStandard")<br/>    capacity        = optional(number, 10)<br/>  })</pre> | `{}` | no |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | The onboarding deployment's namePrefix: finds its resource groups (rg-<prefix>, -network, -apps) and identities, and prefixes everything created here. Also the AKS cluster's name | `string` | `"coplane"` | no |
-| <a name="input_outbound_type"></a> [outbound\_type](#input\_outbound\_type) | How nodes reach the internet. Only loadBalancer for now: the others need a route table or NAT gateway on the node subnet, which this module doesn't create | `string` | `"loadBalancer"` | no |
+| <a name="input_network"></a> [network](#input\_network) | The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Postgres and ingress must already be delegated (to Microsoft.DBforPostgreSQL/flexibleServers and Microsoft.ServiceNetworking/trafficControllers), and ingress must be at least a /24. Private endpoints for the registries and the model account go in private\_endpoints, and route\_table\_id is the node subnet's, which the cluster's identity can read | <pre>object({<br/>    nodes             = string<br/>    postgres          = string<br/>    ingress           = string<br/>    private_endpoints = string<br/>    route_table_id    = optional(string)<br/>  })</pre> | `null` | no |
+| <a name="input_onboarding"></a> [onboarding](#input\_onboarding) | Who creates the resource groups, identities and role assignments: template, the customer's onboarding deployment (coplane/platform onboarding/azure), or terraform, this module, for a customer whose own engineers apply it (README.md, Onboarding in Terraform) | `string` | `"template"` | no |
+| <a name="input_outbound_type"></a> [outbound\_type](#input\_outbound\_type) | How nodes reach the internet: loadBalancer, or userDefinedRouting through the customer's firewall, which needs network and a route table on the node subnet | `string` | `"loadBalancer"` | no |
 | <a name="input_platform_repository"></a> [platform\_repository](#input\_platform\_repository) | Repository in the cluster's registry that Argo CD pulls coplane/platform's config from, as a Helm OCI repository | `string` | `"platform"` | no |
 | <a name="input_pod_cidr"></a> [pod\_cidr](#input\_pod\_cidr) | Overlay range pods get addresses from. Must not overlap the VNet or networks peered with it | `string` | `"10.244.0.0/16"` | no |
 | <a name="input_private_cluster_enabled"></a> [private\_cluster\_enabled](#input\_private\_cluster\_enabled) | Serve the Kubernetes API only inside the VNet. When false, it is public and limited to api\_authorized\_ip\_ranges | `bool` | `true` | no |
+| <a name="input_private_dns_zone_ids"></a> [private\_dns\_zone\_ids](#input\_private\_dns\_zone\_ids) | The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates | <pre>object({<br/>    postgres = optional(string)<br/>    registry = optional(string)<br/>    openai   = optional(string)<br/>    blob     = optional(string)<br/>    vault    = optional(string)<br/>    aks      = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_registry_sku"></a> [registry\_sku](#input\_registry\_sku) | Container registry tier | `string` | `"Standard"` | no |
 | <a name="input_service_cidr"></a> [service\_cidr](#input\_service\_cidr) | Range Kubernetes services get addresses from. Must not overlap the VNet or pod\_cidr | `string` | `"10.245.0.0/16"` | no |
 | <a name="input_sku_tier"></a> [sku\_tier](#input\_sku\_tier) | AKS pricing tier. Standard has the uptime SLA; Free is for sandboxes | `string` | `"Standard"` | no |
 | <a name="input_system_node_pool"></a> [system\_node\_pool](#input\_system\_node\_pool) | Nodes for AKS's own system pods only | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 3)<br/>  })</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Extra tags on every resource, e.g. ones the customer's policies require | `map(string)` | `{}` | no |
-| <a name="input_vnet_cidr"></a> [vnet\_cidr](#input\_vnet\_cidr) | The cluster's VNet, at least a /20: nodes take the first /22, then Postgres the 9th /24 and ingress the 10th | `string` | `"10.0.0.0/16"` | no |
+| <a name="input_vnet_cidr"></a> [vnet\_cidr](#input\_vnet\_cidr) | The cluster's VNet when the module creates it (no network), at least a /20: nodes take the first /22, then Postgres the 9th /24 and ingress the 10th | `string` | `"10.0.0.0/16"` | no |
 | <a name="input_waf_mode"></a> [waf\_mode](#input\_waf\_mode) | Prevention blocks what the rules match; Detection only logs it | `string` | `"Prevention"` | no |
 | <a name="input_zones"></a> [zones](#input\_zones) | Availability zones for nodes. Empty for regions or subscriptions without zones | `list(string)` | <pre>[<br/>  "1",<br/>  "2",<br/>  "3"<br/>]</pre> | no |
 
@@ -269,7 +336,7 @@ the app nodes and as the caller.
 
 | Name | Description |
 |------|-------------|
-| <a name="output_apps_name_servers"></a> [apps\_name\_servers](#output\_apps\_name\_servers) | Delegate the apps domain to these from its parent zone |
+| <a name="output_apps_name_servers"></a> [apps\_name\_servers](#output\_apps\_name\_servers) | Delegate the apps domain to these from its parent zone. Empty without apps\_dns\_zone\_enabled |
 | <a name="output_bootstrap"></a> [bootstrap](#output\_bootstrap) | What the in-cluster bootstrap needs and settings.yaml doesn't hold. |
 | <a name="output_cluster_id"></a> [cluster\_id](#output\_cluster\_id) | n/a |
 | <a name="output_cluster_name"></a> [cluster\_name](#output\_cluster\_name) | n/a |

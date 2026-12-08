@@ -7,29 +7,29 @@ output "cluster_id" {
 }
 
 output "resource_group_name" {
-  value = data.azurerm_resource_group.platform.name
+  value = local.resource_groups.platform.name
 }
 
 output "apps_name_servers" {
-  description = "Delegate the apps domain to these from its parent zone"
-  value       = azurerm_dns_zone.apps.name_servers
+  description = "Delegate the apps domain to these from its parent zone. Empty without apps_dns_zone_enabled"
+  value       = try(azurerm_dns_zone.apps[0].name_servers, [])
 }
 
 output "get_credentials" {
   description = "Adds the cluster to kubeconfig. A private cluster is reachable only from its VNet; use az aks command invoke otherwise"
-  value       = "az aks get-credentials --subscription ${local.subscription_id} --resource-group ${data.azurerm_resource_group.platform.name} --name ${azurerm_kubernetes_cluster.this.name} --context ${var.name}"
+  value       = "az aks get-credentials --subscription ${local.subscription_id} --resource-group ${local.resource_groups.platform.name} --name ${azurerm_kubernetes_cluster.this.name} --context ${var.name}"
 }
 
 # What the in-cluster bootstrap needs and settings.yaml doesn't hold.
 output "bootstrap" {
   value = {
     argocdClientID     = azurerm_user_assigned_identity.argocd.client_id
-    ingressClientID    = data.azurerm_user_assigned_identity.onboarded["alb"].client_id
-    operatorClientID   = data.azurerm_user_assigned_identity.onboarded["aso"].client_id
+    ingressClientID    = local.identities["alb"].client_id
+    operatorClientID   = local.identities["aso"].client_id
     appRegistry        = azurerm_container_registry.apps.login_server
     platformRegistry   = azurerm_container_registry.platform.login_server
-    appPushClientID    = data.azurerm_user_assigned_identity.onboarded["app-push"].client_id
-    bundlePushClientID = data.azurerm_user_assigned_identity.onboarded["bundle-push"].client_id
+    appPushClientID    = local.identities["app-push"].client_id
+    bundlePushClientID = local.identities["bundle-push"].client_id
   }
 }
 
@@ -37,35 +37,35 @@ output "bootstrap" {
 # platformImages and revision aren't infrastructure and are added by hand. repoURL has no
 # scheme: Argo CD uses workload identity only for a Helm repository with OCI enabled.
 output "platform_settings" {
-  value = {
+  value = merge({
     name                  = var.name
     cloud                 = "azure"
     repoURL               = "${azurerm_container_registry.platform.login_server}/${var.platform_repository}"
     argocdServer          = "https://kubernetes.default.svc"
-    domain                = azurerm_dns_zone.apps.name
+    domain                = var.apps_domain
     appRegistry           = "${azurerm_container_registry.apps.login_server}/apps/"
     subscriptionID        = local.subscription_id
     tenantID              = data.azurerm_client_config.current.tenant_id
-    location              = data.azurerm_resource_group.platform.location
+    location              = local.resource_groups.platform.location
     oidcIssuerURL         = azurerm_kubernetes_cluster.this.oidc_issuer_url
-    appsResourceGroupID   = data.azurerm_resource_group.apps.id
-    platformResourceGroup = data.azurerm_resource_group.platform.name
-    vnetCIDR              = var.vnet_cidr
-    ingressSubnetCIDR     = one(azurerm_subnet.ingress.address_prefixes)
+    appsResourceGroupID   = local.resource_groups.apps.id
+    platformResourceGroup = local.resource_groups.platform.name
+    vnetCIDR              = local.vnet_cidr
+    ingressSubnetCIDR     = local.ingress_subnet_cidr
     ingressID             = azurerm_application_load_balancer.this.id
     ingressFrontend       = azurerm_application_load_balancer_frontend.apps.name
     wafPolicyID           = azurerm_web_application_firewall_policy.apps.id
-    certificatesClientID  = data.azurerm_user_assigned_identity.onboarded["cert-manager"].client_id
-    operatorClientID      = data.azurerm_user_assigned_identity.onboarded["aso"].client_id
-    ingressClientID       = data.azurerm_user_assigned_identity.onboarded["alb"].client_id
+    certificatesClientID  = local.identities["cert-manager"].client_id
+    operatorClientID      = local.identities["aso"].client_id
+    ingressClientID       = local.identities["alb"].client_id
     imageUpdaterClientID  = azurerm_user_assigned_identity.argocd.client_id
     delivery              = "pull"
     clusterName           = azurerm_kubernetes_cluster.this.name
-    bundlePushClientID    = data.azurerm_user_assigned_identity.onboarded["bundle-push"].client_id
-    appPushClientID       = data.azurerm_user_assigned_identity.onboarded["app-push"].client_id
-    postgresSubnetID      = azurerm_subnet.postgres.id
-    postgresSubnetCIDR    = one(azurerm_subnet.postgres.address_prefixes)
-    postgresDNSZoneID     = azurerm_private_dns_zone.postgres.id
+    bundlePushClientID    = local.identities["bundle-push"].client_id
+    appPushClientID       = local.identities["app-push"].client_id
+    postgresSubnetID      = local.subnet_ids.postgres
+    postgresSubnetCIDR    = local.postgres_subnet_cidr
+    postgresDNSZoneID     = local.postgres_dns_zone_id
     dbSku                 = var.database.sku
     dbTier                = var.database.tier
     dbZone                = var.database.zone
@@ -73,5 +73,16 @@ output "platform_settings" {
     modelEndpoint         = try(azurerm_cognitive_account.model[0].endpoint, "")
     modelDeployment       = try(azurerm_cognitive_deployment.model[0].name, "")
     modelAccountID        = try(azurerm_cognitive_account.model[0].id, "")
+  }, local.landing_zone_settings)
+}
+
+locals {
+  # For app private endpoints in a customer's network (coplane/platform).
+  landing_zone_settings = local.created_network ? {} : {
+    for key, value in {
+      privateEndpointSubnetID = local.subnet_ids.private_endpoints
+      blobDNSZoneID           = var.private_dns_zone_ids.blob
+      vaultDNSZoneID          = var.private_dns_zone_ids.vault
+    } : key => value if value != null
   }
 }
