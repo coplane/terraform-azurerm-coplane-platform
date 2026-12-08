@@ -21,5 +21,6 @@ settings:
   escape: true
   html: true
   indent: 2
+  lockfile: false
   required: true
   type: true
