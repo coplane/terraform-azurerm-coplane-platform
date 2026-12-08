@@ -1,9 +1,9 @@
-# aks-platform
+# terraform-azurerm-coplane-platform
 
 One app platform cluster (coplane/platform) in a customer's Azure subscription. The Azure
-counterpart of `modules/eks-platform`. Each customer has its own root,
-`azure/customers/<customer>/main.tf`, that calls this module with a few values;
-`azure/customers/sandbox` is the example.
+counterpart of coplane/infra `modules/eks-platform`. Each cluster has its own root that
+calls this module with a few values; `examples/basic` is one. CoPlane's own roots live in
+coplane/infra `azure/customers/<customer>`.
 
 It runs after the customer's onboarding deployment (coplane/platform `onboarding/azure`),
 which creates the platform's resource groups and the identities whose roles CoPlane isn't
@@ -50,7 +50,7 @@ Terraform change can destroy app data.
 
 ```hcl
 module "platform" {
-  source = "../../../modules/aks-platform"
+  source = "git::https://github.com/coplane/terraform-azurerm-coplane-platform.git?ref=v0.1.0"
 
   name               = "acme"
   name_prefix        = "coplane"
@@ -61,7 +61,8 @@ module "platform" {
 }
 ```
 
-The region is the platform resource group's. The root pins the provider exactly, sets
+Pin `ref` to a release tag and read the changelog before moving it. The region is the
+platform resource group's. The root pins the provider exactly, sets
 `subscription_id` on the provider and keeps `prevent_deletion_if_contains_resources = true`.
 State lives in the customer's own subscription, in the storage account the onboarding
 deployment creates in `rg-<prefix>` (its `stateStorageAccount` output; coplane/platform
@@ -216,3 +217,63 @@ scheduled.
 `az aks command invoke` remains the break-glass path into a private cluster. Its pod runs on
 the app nodes and as the caller.
 
+<!-- BEGIN_TF_DOCS -->
+## Requirements
+
+| Name | Version |
+|------|---------|
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9 |
+| <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | ~> 4.81 |
+| <a name="requirement_random"></a> [random](#requirement\_random) | >= 3.1 |
+
+## Providers
+
+| Name | Version |
+|------|---------|
+| <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | 4.81.0 |
+| <a name="provider_random"></a> [random](#provider\_random) | 3.9.1 |
+| <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
+
+## Inputs
+
+| Name | Description | Type | Default | Required |
+|------|-------------|------|---------|:--------:|
+| <a name="input_apps_domain"></a> [apps\_domain](#input\_apps\_domain) | Apps are served at <app>-<customer>[-<env>].<apps\_domain>, delegated from its parent zone by hand | `string` | n/a | yes |
+| <a name="input_kubernetes_version"></a> [kubernetes\_version](#input\_kubernetes\_version) | Kubernetes minor version, e.g. 1.36. Patches are applied automatically in the maintenance window | `string` | n/a | yes |
+| <a name="input_name"></a> [name](#input\_name) | The cluster's name in coplane/platform (clusters/<name>), e.g. acme | `string` | n/a | yes |
+| <a name="input_api_authorized_ip_ranges"></a> [api\_authorized\_ip\_ranges](#input\_api\_authorized\_ip\_ranges) | CIDRs that may reach a public Kubernetes API. Ignored for a private cluster | `list(string)` | `[]` | no |
+| <a name="input_app_node_pool"></a> [app\_node\_pool](#input\_app\_node\_pool) | Nodes for platform controllers and apps | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 6)<br/>  })</pre> | `{}` | no |
+| <a name="input_app_push_subjects"></a> [app\_push\_subjects](#input\_app\_push\_subjects) | GitHub OIDC subjects that may push app images and move release tags, by credential name. coplane's repos use GitHub's ID-based subjects, repo:coplane@167843566/<repo>@<repo id>:environment:<env> (coplane deploy prints them) | `map(string)` | `{}` | no |
+| <a name="input_argocd"></a> [argocd](#input\_argocd) | The Argo CD AKS extension: its pinned version, and whether to run Redis highly available (needs four nodes) | <pre>object({<br/>    extension_version = optional(string, "1.0.20")<br/>    high_availability = optional(bool, true)<br/>  })</pre> | `{}` | no |
+| <a name="input_bundle_push_subject"></a> [bundle\_push\_subject](#input\_bundle\_push\_subject) | GitHub OIDC subject that may publish the platform bundle. Default: coplane/platform's publish-config-<name> environment, by GitHub's ID-based subject | `string` | `null` | no |
+| <a name="input_cluster_admin_principal_ids"></a> [cluster\_admin\_principal\_ids](#input\_cluster\_admin\_principal\_ids) | Entra object IDs (users, groups or service principals) with cluster admin in Kubernetes | `list(string)` | `[]` | no |
+| <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
+| <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | How long control plane audit, sign-in, ingress and WAF logs are kept | `number` | `365` | no |
+| <a name="input_maintenance_window"></a> [maintenance\_window](#input\_maintenance\_window) | Weekly window in which AKS applies Kubernetes patches and node image updates. At least 4 hours | <pre>object({<br/>    day_of_week    = optional(string, "Sunday")<br/>    start_time     = optional(string, "02:00")<br/>    utc_offset     = optional(string, "+00:00")<br/>    duration_hours = optional(number, 4)<br/>  })</pre> | `{}` | no |
+| <a name="input_model"></a> [model](#input\_model) | The Azure OpenAI deployment apps call, or null for none. location defaults to the cluster's region | <pre>object({<br/>    location        = optional(string)<br/>    deployment_name = optional(string, "default")<br/>    name            = optional(string, "gpt-4.1-mini")<br/>    version         = optional(string, "2025-04-14")<br/>    sku             = optional(string, "GlobalStandard")<br/>    capacity        = optional(number, 10)<br/>  })</pre> | `{}` | no |
+| <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | The onboarding deployment's namePrefix: finds its resource groups (rg-<prefix>, -network, -apps) and identities, and prefixes everything created here. Also the AKS cluster's name | `string` | `"coplane"` | no |
+| <a name="input_outbound_type"></a> [outbound\_type](#input\_outbound\_type) | How nodes reach the internet. Only loadBalancer for now: the others need a route table or NAT gateway on the node subnet, which this module doesn't create | `string` | `"loadBalancer"` | no |
+| <a name="input_platform_repository"></a> [platform\_repository](#input\_platform\_repository) | Repository in the cluster's registry that Argo CD pulls coplane/platform's config from, as a Helm OCI repository | `string` | `"platform"` | no |
+| <a name="input_pod_cidr"></a> [pod\_cidr](#input\_pod\_cidr) | Overlay range pods get addresses from. Must not overlap the VNet or networks peered with it | `string` | `"10.244.0.0/16"` | no |
+| <a name="input_private_cluster_enabled"></a> [private\_cluster\_enabled](#input\_private\_cluster\_enabled) | Serve the Kubernetes API only inside the VNet. When false, it is public and limited to api\_authorized\_ip\_ranges | `bool` | `true` | no |
+| <a name="input_registry_sku"></a> [registry\_sku](#input\_registry\_sku) | Container registry tier | `string` | `"Standard"` | no |
+| <a name="input_service_cidr"></a> [service\_cidr](#input\_service\_cidr) | Range Kubernetes services get addresses from. Must not overlap the VNet or pod\_cidr | `string` | `"10.245.0.0/16"` | no |
+| <a name="input_sku_tier"></a> [sku\_tier](#input\_sku\_tier) | AKS pricing tier. Standard has the uptime SLA; Free is for sandboxes | `string` | `"Standard"` | no |
+| <a name="input_system_node_pool"></a> [system\_node\_pool](#input\_system\_node\_pool) | Nodes for AKS's own system pods only | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 3)<br/>  })</pre> | `{}` | no |
+| <a name="input_tags"></a> [tags](#input\_tags) | Extra tags on every resource, e.g. ones the customer's policies require | `map(string)` | `{}` | no |
+| <a name="input_vnet_cidr"></a> [vnet\_cidr](#input\_vnet\_cidr) | The cluster's VNet, at least a /20: nodes take the first /22, then Postgres the 9th /24 and ingress the 10th | `string` | `"10.0.0.0/16"` | no |
+| <a name="input_waf_mode"></a> [waf\_mode](#input\_waf\_mode) | Prevention blocks what the rules match; Detection only logs it | `string` | `"Prevention"` | no |
+| <a name="input_zones"></a> [zones](#input\_zones) | Availability zones for nodes. Empty for regions or subscriptions without zones | `list(string)` | <pre>[<br/>  "1",<br/>  "2",<br/>  "3"<br/>]</pre> | no |
+
+## Outputs
+
+| Name | Description |
+|------|-------------|
+| <a name="output_apps_name_servers"></a> [apps\_name\_servers](#output\_apps\_name\_servers) | Delegate the apps domain to these from its parent zone |
+| <a name="output_bootstrap"></a> [bootstrap](#output\_bootstrap) | What the in-cluster bootstrap needs and settings.yaml doesn't hold. |
+| <a name="output_cluster_id"></a> [cluster\_id](#output\_cluster\_id) | n/a |
+| <a name="output_cluster_name"></a> [cluster\_name](#output\_cluster\_name) | n/a |
+| <a name="output_get_credentials"></a> [get\_credentials](#output\_get\_credentials) | Adds the cluster to kubeconfig. A private cluster is reachable only from its VNet; use az aks command invoke otherwise |
+| <a name="output_platform_settings"></a> [platform\_settings](#output\_platform\_settings) | coplane/platform clusters/<name>/settings.yaml data. workosClientID, demoWorkosOrgID, platformImages and revision aren't infrastructure and are added by hand. repoURL has no scheme: Argo CD uses workload identity only for a Helm repository with OCI enabled. |
+| <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | n/a |
+<!-- END_TF_DOCS -->
