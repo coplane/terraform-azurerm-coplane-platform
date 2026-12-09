@@ -176,6 +176,7 @@ the seed use the caller's `az login`.
 | `oidcIssuerURL` | The cluster's OIDC issuer |
 | `appsResourceGroupID`, `platformResourceGroup` | The onboarding resource groups |
 | `vnetCIDR`, `ingressSubnetCIDR`, `postgresSubnetCIDR`, `postgresSubnetID` | The network |
+| `privateEndpointSubnetCIDR` | The private-endpoint subnet's range, which apps may reach over HTTPS; empty in a network the module creates |
 | `ingressID`, `ingressFrontend`, `wafPolicyID` | Application Gateway for Containers and its WAF policy |
 | `certificatesClientID` | cert-manager's identity |
 | `postgresDNSZoneID` | The private DNS zone app databases register in |

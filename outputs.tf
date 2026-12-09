@@ -65,14 +65,16 @@ output "platform_settings" {
     appPushClientID       = local.identities["app-push"].client_id
     postgresSubnetID      = local.subnet_ids.postgres
     postgresSubnetCIDR    = local.postgres_subnet_cidr
-    postgresDNSZoneID     = local.postgres_dns_zone_id
-    dbSku                 = var.database.sku
-    dbTier                = var.database.tier
-    dbZone                = var.database.zone
-    dbBackupRetentionDays = tostring(var.database.backup_retention_days)
-    modelEndpoint         = try(azurerm_cognitive_account.model[0].endpoint, "")
-    modelDeployment       = try(azurerm_cognitive_deployment.model[0].name, "")
-    modelAccountID        = try(azurerm_cognitive_account.model[0].id, "")
+    # Apps' network policy allows HTTPS to it. Empty in a network the module creates.
+    privateEndpointSubnetCIDR = local.created_network ? "" : one(data.azurerm_subnet.customer["private_endpoints"].address_prefixes)
+    postgresDNSZoneID         = local.postgres_dns_zone_id
+    dbSku                     = var.database.sku
+    dbTier                    = var.database.tier
+    dbZone                    = var.database.zone
+    dbBackupRetentionDays     = tostring(var.database.backup_retention_days)
+    modelEndpoint             = try(azurerm_cognitive_account.model[0].endpoint, "")
+    modelDeployment           = try(azurerm_cognitive_deployment.model[0].name, "")
+    modelAccountID            = try(azurerm_cognitive_account.model[0].id, "")
   }, local.landing_zone_settings)
 }
 
