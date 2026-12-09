@@ -9,8 +9,8 @@ variable "name_prefix" {
   default     = "coplane"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,30}[a-z0-9]$", var.name_prefix))
-    error_message = "Lowercase letters, digits and hyphens, 3-32 characters."
+    condition     = can(regex("^[a-z][a-z0-9-]{2,30}[a-z0-9]$", var.name_prefix))
+    error_message = "Lowercase letters, digits and hyphens, 4-32 characters: the Log Analytics workspace name needs at least 4."
   }
 }
 

@@ -88,6 +88,9 @@ resource "azurerm_kubernetes_cluster_extension" "argocd" {
   version                = var.argocd.extension_version
   release_namespace      = "argocd"
   configuration_settings = local.argocd_settings
+
+  # AKS refuses an extension install while a node pool is still being created.
+  depends_on = [azurerm_kubernetes_cluster_node_pool.apps]
 }
 
 # The caller needs Azure Kubernetes Service RBAC Cluster Admin on the cluster: CoPlane's

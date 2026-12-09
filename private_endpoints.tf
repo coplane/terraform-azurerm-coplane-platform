@@ -56,6 +56,9 @@ resource "azurerm_private_endpoint" "this" {
     }
   }
 
+  # Creating the model deployment returns the account to Accepted, which refuses endpoints.
+  depends_on = [azurerm_cognitive_deployment.model]
+
   # Where the customer's Azure Policy registers the records, it adds its own zone group.
   lifecycle {
     ignore_changes = [private_dns_zone_group]
