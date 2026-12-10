@@ -37,9 +37,14 @@ variable "location" {
 }
 
 variable "contributor_role_definition_id" {
-  description = "Resource ID of the role ASO, the cluster and the ALB controller get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor"
+  description = "Resource ID of the role ASO and the cluster get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor"
   type        = string
   default     = null
+
+  validation {
+    condition     = var.contributor_role_definition_id == null || can(regex("(?i)^(/subscriptions/[^/]+)?/providers/Microsoft.Authorization/roleDefinitions/[0-9a-f-]{36}$", var.contributor_role_definition_id))
+    error_message = "A role definition resource ID: /providers/Microsoft.Authorization/roleDefinitions/<guid>, optionally under /subscriptions/<id>."
+  }
 }
 
 variable "tags" {
@@ -64,14 +69,24 @@ variable "network" {
   validation {
     condition = var.network == null || alltrue([
       for id in [var.network.nodes, var.network.postgres, var.network.ingress, var.network.private_endpoints] :
-      can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+/subnets/[^/]+$", id))
+      can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+/subnets/[^/]+$", id))
     ])
     error_message = "Each subnet is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<vnet>/subnets/<subnet>."
+  }
+
+  validation {
+    condition     = try(var.network.route_table_id, null) == null || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/routeTables/[^/]+$", var.network.route_table_id))
+    error_message = "route_table_id is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/routeTables/<name>."
+  }
+
+  validation {
+    condition     = var.network == null || var.onboarding == "terraform"
+    error_message = "network needs onboarding = terraform: the onboarding template creates its own network."
   }
 }
 
 variable "private_dns_zone_ids" {
-  description = "The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates"
+  description = "The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. Terraform doesn't update an endpoint's zone after creating it, so changing registry or openai later means replacing those private endpoints. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates"
   type = object({
     postgres = optional(string)
     registry = optional(string)
@@ -81,6 +96,14 @@ variable "private_dns_zone_ids" {
     aks      = optional(string)
   })
   default = {}
+
+  validation {
+    condition = alltrue([
+      for id in values(var.private_dns_zone_ids) :
+      id == null || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/privateDnsZones/[^/]+$", id))
+    ])
+    error_message = "Each zone is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/privateDnsZones/<zone>."
+  }
 
   validation {
     condition     = var.network == null || var.private_dns_zone_ids.postgres != null

@@ -8,6 +8,7 @@ locals {
   # Customer subnets by name, parsed from their resource IDs.
   customer_subnets = local.created_network ? {} : {
     for key in ["nodes", "postgres", "ingress", "private_endpoints"] : key => {
+      subscription   = split("/", var.network[key])[2]
       resource_group = split("/", var.network[key])[4]
       vnet           = split("/", var.network[key])[8]
       name           = split("/", var.network[key])[10]
@@ -44,6 +45,11 @@ data "azurerm_subnet" "customer" {
   resource_group_name  = each.value.resource_group
 
   lifecycle {
+    precondition {
+      condition     = lower(each.value.subscription) == lower(local.subscription_id)
+      error_message = "Subnet ${each.value.name} is in subscription ${each.value.subscription}. Every subnet in network must be in the provider's subscription."
+    }
+
     postcondition {
       condition     = length(self.address_prefixes) == 1
       error_message = "Subnet ${each.value.name} has more than one address range. The platform supports one range per subnet."

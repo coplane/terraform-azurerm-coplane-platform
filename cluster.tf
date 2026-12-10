@@ -99,7 +99,7 @@ resource "azurerm_kubernetes_cluster" "this" {
   }
 
   # AKS checks its identity's access to the node subnet and DNS zone when it creates the cluster.
-  depends_on = [azurerm_role_assignment.onboarding]
+  depends_on = [azurerm_role_assignment.cluster]
 }
 
 resource "azurerm_kubernetes_cluster_node_pool" "apps" {

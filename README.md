@@ -174,7 +174,7 @@ the seed use the caller's `az login`.
 
 | Key | From |
 |---|---|
-| `name`, `domain` | `var.name`, the DNS zone |
+| `name`, `domain` | `var.name`, `var.apps_domain` |
 | `cloud`, `argocdServer` | `azure`, `https://kubernetes.default.svc` |
 | `repoURL` | `<platform registry>/<platform_repository>`, without a scheme (see Bootstrap) |
 | `appRegistry` | `<app registry>/apps/` |
@@ -186,6 +186,8 @@ the seed use the caller's `az login`.
 | `ingressID`, `ingressFrontend`, `wafPolicyID` | Application Gateway for Containers and its WAF policy |
 | `certificatesClientID` | cert-manager's identity |
 | `postgresDNSZoneID` | The private DNS zone app databases register in |
+| `privateEndpointSubnetID` | The subnet app private endpoints go in |
+| `blobDNSZoneID`, `vaultDNSZoneID` | The customer's zones that app storage and vault endpoints register in; empty where Azure Policy registers them |
 | `dbSku`, `dbTier`, `dbZone`, `dbBackupRetentionDays` | `var.database`, passed through |
 | `modelEndpoint`, `modelDeployment`, `modelAccountID` | The OpenAI account's endpoint, deployment and resource ID; empty without a model. The platform's app definition grants each app Cognitive Services OpenAI User on `modelAccountID` |
 
@@ -316,7 +318,7 @@ the app nodes and as the caller.
 | <a name="input_argocd"></a> [argocd](#input\_argocd) | The Argo CD AKS extension: its pinned version, and whether to run Redis highly available (needs four nodes) | <pre>object({<br/>    extension_version = optional(string, "1.0.20")<br/>    high_availability = optional(bool, true)<br/>  })</pre> | `{}` | no |
 | <a name="input_bundle_push_subject"></a> [bundle\_push\_subject](#input\_bundle\_push\_subject) | GitHub OIDC subject that may publish the platform bundle. Default: coplane/platform's publish-config-<name> environment, by GitHub's ID-based subject | `string` | `null` | no |
 | <a name="input_cluster_admin_principal_ids"></a> [cluster\_admin\_principal\_ids](#input\_cluster\_admin\_principal\_ids) | Entra object IDs (users, groups or service principals) with cluster admin in Kubernetes | `list(string)` | `[]` | no |
-| <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO, the cluster and the ALB controller get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor | `string` | `null` | no |
+| <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO and the cluster get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor | `string` | `null` | no |
 | <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
 | <a name="input_location"></a> [location](#input\_location) | Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups' | `string` | `null` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | How long control plane audit, sign-in, ingress and WAF logs are kept | `number` | `365` | no |
@@ -329,7 +331,7 @@ the app nodes and as the caller.
 | <a name="input_platform_repository"></a> [platform\_repository](#input\_platform\_repository) | Repository in the cluster's registry that Argo CD pulls coplane/platform's config from, as a Helm OCI repository | `string` | `"platform"` | no |
 | <a name="input_pod_cidr"></a> [pod\_cidr](#input\_pod\_cidr) | Overlay range pods get addresses from. Must not overlap the VNet or networks peered with it | `string` | `"10.244.0.0/16"` | no |
 | <a name="input_private_cluster_enabled"></a> [private\_cluster\_enabled](#input\_private\_cluster\_enabled) | Serve the Kubernetes API only inside the VNet. When false, it is public and limited to api\_authorized\_ip\_ranges | `bool` | `true` | no |
-| <a name="input_private_dns_zone_ids"></a> [private\_dns\_zone\_ids](#input\_private\_dns\_zone\_ids) | The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates | <pre>object({<br/>    postgres = optional(string)<br/>    registry = optional(string)<br/>    openai   = optional(string)<br/>    blob     = optional(string)<br/>    vault    = optional(string)<br/>    aks      = optional(string)<br/>  })</pre> | `{}` | no |
+| <a name="input_private_dns_zone_ids"></a> [private\_dns\_zone\_ids](#input\_private\_dns\_zone\_ids) | The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. Terraform doesn't update an endpoint's zone after creating it, so changing registry or openai later means replacing those private endpoints. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates | <pre>object({<br/>    postgres = optional(string)<br/>    registry = optional(string)<br/>    openai   = optional(string)<br/>    blob     = optional(string)<br/>    vault    = optional(string)<br/>    aks      = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_registry_sku"></a> [registry\_sku](#input\_registry\_sku) | Container registry tier | `string` | `"Standard"` | no |
 | <a name="input_service_cidr"></a> [service\_cidr](#input\_service\_cidr) | Range Kubernetes services get addresses from. Must not overlap the VNet or pod\_cidr | `string` | `"10.245.0.0/16"` | no |
 | <a name="input_sku_tier"></a> [sku\_tier](#input\_sku\_tier) | AKS pricing tier. Standard has the uptime SLA; Free is for sandboxes | `string` | `"Standard"` | no |

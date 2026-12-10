@@ -6,7 +6,6 @@
 
 locals {
   role_ids = {
-    contributor               = "b24988ac-6180-42a0-ab88-20f7382dd24c"
     rbac_administrator        = "f58310d9-a9f6-439a-9e8d-f62e7b41a168"
     reader                    = "acdd72a7-3385-48ef-bd42-f606fba81ae7"
     dns_zone_contributor      = "befefa01-2a29-4197-83a8-272ff33ce314"
@@ -110,7 +109,7 @@ locals {
 }
 
 resource "azurerm_role_assignment" "onboarding" {
-  for_each = local.onboarding_assignments
+  for_each = { for key, grant in local.onboarding_assignments : key => grant if grant.identity != "cluster" }
 
   scope              = each.value.scope
   role_definition_id = "/subscriptions/${try(each.value.subscription, local.subscription_id)}/providers/Microsoft.Authorization/roleDefinitions/${each.value.role}"
@@ -121,7 +120,35 @@ resource "azurerm_role_assignment" "onboarding" {
   condition_version  = try(each.value.condition, null) == null ? null : "2.0"
 }
 
-# Contributor without writes to networks, network security groups, route tables or role
+# Apart from the others, so the cluster waits only on its own identity's grants.
+resource "azurerm_role_assignment" "cluster" {
+  for_each = { for key, grant in local.onboarding_assignments : key => grant if grant.identity == "cluster" }
+
+  scope              = each.value.scope
+  role_definition_id = "/subscriptions/${try(each.value.subscription, local.subscription_id)}/providers/Microsoft.Authorization/roleDefinitions/${each.value.role}"
+  principal_id       = local.identities[each.value.identity].principal_id
+  principal_type     = "ServicePrincipal"
+  description        = "CoPlane platform: ${each.key}"
+  condition          = try(each.value.condition, null)
+  condition_version  = try(each.value.condition, null) == null ? null : "2.0"
+}
+
+moved {
+  from = azurerm_role_assignment.onboarding["cluster-nodes-subnet"]
+  to   = azurerm_role_assignment.cluster["cluster-nodes-subnet"]
+}
+
+moved {
+  from = azurerm_role_assignment.onboarding["cluster-route-table"]
+  to   = azurerm_role_assignment.cluster["cluster-route-table"]
+}
+
+moved {
+  from = azurerm_role_assignment.onboarding["cluster-api-dns"]
+  to   = azurerm_role_assignment.cluster["cluster-api-dns"]
+}
+
+# Built-in Contributor's notActions, plus writes to networks, network security groups, route tables or role
 # assignments: on a subnet it can only read and join. Used where no
 # contributor_role_definition_id is given.
 resource "azurerm_role_definition" "contributor" {
@@ -137,6 +164,14 @@ resource "azurerm_role_definition" "contributor" {
       "Microsoft.Authorization/*/Delete",
       "Microsoft.Authorization/*/Write",
       "Microsoft.Authorization/elevateAccess/Action",
+      "Microsoft.Blueprint/blueprintAssignments/write",
+      "Microsoft.Blueprint/blueprintAssignments/delete",
+      "Microsoft.Compute/galleries/share/action",
+      "Microsoft.Purview/consents/write",
+      "Microsoft.Purview/consents/delete",
+      "Microsoft.Resources/deploymentStacks/manageDenySetting/action",
+      "Microsoft.Subscription/cancel/action",
+      "Microsoft.Subscription/enable/action",
       "Microsoft.Network/virtualNetworks/write",
       "Microsoft.Network/virtualNetworks/delete",
       "Microsoft.Network/virtualNetworks/subnets/write",

@@ -68,7 +68,7 @@ run "template_onboarding_keeps_todays_resources" {
   plan_options {
     target = [
       azurerm_resource_group.this, azurerm_virtual_network.this, azurerm_subnet.nodes, azurerm_private_dns_zone.postgres,
-      azurerm_private_endpoint.this, azurerm_role_assignment.onboarding, azurerm_federated_identity_credential.push,
+      azurerm_private_endpoint.this, azurerm_role_assignment.onboarding, azurerm_role_assignment.cluster, azurerm_federated_identity_credential.push,
       azurerm_container_registry.apps, azurerm_container_registry.platform, azurerm_cognitive_account.model,
     ]
   }
@@ -80,7 +80,7 @@ run "template_onboarding_keeps_todays_resources" {
   }
 
   assert {
-    condition     = length(azurerm_role_assignment.onboarding) == 0 && length(azurerm_resource_group.this) == 0 && length(azurerm_user_assigned_identity.onboarded) == 0
+    condition     = length(azurerm_role_assignment.onboarding) == 0 && length(azurerm_role_assignment.cluster) == 0 && length(azurerm_resource_group.this) == 0 && length(azurerm_user_assigned_identity.onboarded) == 0
     error_message = "With onboarding = template the module creates no groups, identities or onboarding grants."
   }
 
@@ -101,7 +101,7 @@ run "landing_zone" {
   plan_options {
     target = [
       azurerm_resource_group.this, azurerm_virtual_network.this, azurerm_subnet.nodes, azurerm_private_dns_zone.postgres,
-      azurerm_private_endpoint.this, azurerm_role_assignment.onboarding, azurerm_federated_identity_credential.push,
+      azurerm_private_endpoint.this, azurerm_role_assignment.onboarding, azurerm_role_assignment.cluster, azurerm_federated_identity_credential.push,
       azurerm_container_registry.apps, azurerm_container_registry.platform, azurerm_cognitive_account.model,
     ]
   }
@@ -157,7 +157,7 @@ run "landing_zone" {
   }
 
   assert {
-    condition = toset(keys(azurerm_role_assignment.onboarding)) == toset([
+    condition = toset(concat(keys(azurerm_role_assignment.onboarding), keys(azurerm_role_assignment.cluster))) == toset([
       "aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "aso-grant-app-data", "aso-grant-model",
       "aso-dns-postgres", "aso-dns-blob",
       "cluster-nodes-subnet", "cluster-route-table", "cluster-api-dns",
@@ -170,13 +170,13 @@ run "landing_zone" {
   assert {
     condition = alltrue([
       for key in ["aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "cluster-nodes-subnet"] :
-      azurerm_role_assignment.onboarding[key].role_definition_id == var.contributor_role_definition_id
+      merge(azurerm_role_assignment.onboarding, azurerm_role_assignment.cluster)[key].role_definition_id == var.contributor_role_definition_id
     ]) && length(azurerm_role_definition.contributor) == 0
     error_message = "The customer's contributor role is used wherever the restricted Contributor would be."
   }
 
   assert {
-    condition     = azurerm_role_assignment.onboarding["cluster-route-table"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+    condition     = azurerm_role_assignment.cluster["cluster-route-table"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
     error_message = "The cluster only reads the route table."
   }
 
@@ -187,8 +187,8 @@ run "landing_zone" {
 
   assert {
     condition = alltrue([
-      for key in ["aso-dns-postgres", "aso-dns-blob"] :
-      azurerm_role_assignment.onboarding[key].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000009/providers/Microsoft.Authorization/roleDefinitions/b12aa53e-6015-4669-85d0-8515ebb3ae7f"
+      for key in ["aso-dns-postgres", "aso-dns-blob", "cluster-api-dns"] :
+      merge(azurerm_role_assignment.onboarding, azurerm_role_assignment.cluster)[key].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000009/providers/Microsoft.Authorization/roleDefinitions/b12aa53e-6015-4669-85d0-8515ebb3ae7f"
     ])
     error_message = "A grant on a zone in another subscription names its role in that subscription, as Azure reports it."
   }
@@ -214,7 +214,7 @@ run "landing_zone" {
   }
 
   assert {
-    condition     = azurerm_role_assignment.onboarding["aso-dns-postgres"].scope == var.private_dns_zone_ids.postgres && azurerm_role_assignment.onboarding["cluster-nodes-subnet"].scope == var.network.nodes
+    condition     = azurerm_role_assignment.onboarding["aso-dns-postgres"].scope == var.private_dns_zone_ids.postgres && azurerm_role_assignment.cluster["cluster-nodes-subnet"].scope == var.network.nodes
     error_message = "Grants are scoped to the customer's own subnets and zones."
   }
 }
@@ -223,11 +223,13 @@ run "landing_zone_needs_premium_registries" {
   command = plan
 
   variables {
+    onboarding = "terraform"
+    location   = "eastus2"
     network = {
-      nodes             = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
-      postgres          = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/b"
-      ingress           = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/c"
-      private_endpoints = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/d"
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/b"
+      ingress           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/c"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/d"
     }
     private_dns_zone_ids = { postgres = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p" }
   }
@@ -249,7 +251,7 @@ run "terraform_onboarding_defaults_to_a_restricted_contributor" {
   command = plan
 
   plan_options {
-    target = [azurerm_role_definition.contributor, azurerm_role_assignment.onboarding]
+    target = [azurerm_role_definition.contributor, azurerm_role_assignment.onboarding, azurerm_role_assignment.cluster]
   }
 
   override_resource {
@@ -271,7 +273,7 @@ run "terraform_onboarding_defaults_to_a_restricted_contributor" {
   assert {
     condition = alltrue([
       for key in ["aso-apps", "aso-postgres-subnet", "cluster-nodes-subnet"] :
-      endswith(azurerm_role_assignment.onboarding[key].role_definition_id, "/roleDefinitions/22222222-2222-2222-2222-222222222222")
+      endswith(merge(azurerm_role_assignment.onboarding, azurerm_role_assignment.cluster)[key].role_definition_id, "/roleDefinitions/22222222-2222-2222-2222-222222222222")
     ])
     error_message = "Without the customer's role, the module's restricted Contributor is granted."
   }
@@ -285,7 +287,12 @@ run "terraform_onboarding_defaults_to_a_restricted_contributor" {
   }
 
   assert {
-    condition     = !contains(keys(azurerm_role_assignment.onboarding), "cluster-api-dns")
+    condition     = contains(azurerm_role_definition.contributor[0].permissions[0].not_actions, "Microsoft.Resources/deploymentStacks/manageDenySetting/action")
+    error_message = "The module's Contributor keeps everything built-in Contributor denies."
+  }
+
+  assert {
+    condition     = !contains(keys(azurerm_role_assignment.cluster), "cluster-api-dns")
     error_message = "A public cluster's identity gets no grant on the API server zone."
   }
 }
@@ -313,6 +320,31 @@ run "landing_zone_needs_single_range_subnets" {
   }
 
   variables {
+    onboarding   = "terraform"
+    location     = "eastus2"
+    registry_sku = "Premium"
+    network = {
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/b"
+      ingress           = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/c"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/d"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p" }
+  }
+
+  expect_failures = [data.azurerm_subnet.customer]
+}
+
+run "landing_zone_needs_subnets_in_its_subscription" {
+  command = plan
+
+  plan_options {
+    target = [data.azurerm_subnet.customer]
+  }
+
+  variables {
+    onboarding   = "terraform"
+    location     = "eastus2"
     registry_sku = "Premium"
     network = {
       nodes             = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
@@ -324,4 +356,31 @@ run "landing_zone_needs_single_range_subnets" {
   }
 
   expect_failures = [data.azurerm_subnet.customer]
+}
+
+run "landing_zone_needs_terraform_onboarding" {
+  command = plan
+
+  variables {
+    network = {
+      nodes             = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
+      postgres          = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/b"
+      ingress           = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/c"
+      private_endpoints = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/d"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p" }
+    registry_sku         = "Premium"
+  }
+
+  expect_failures = [var.network]
+}
+
+run "zone_ids_are_resource_ids" {
+  command = plan
+
+  variables {
+    private_dns_zone_ids = { aks = "privatelink.eastus2.azmk8s.io" }
+  }
+
+  expect_failures = [var.private_dns_zone_ids]
 }
