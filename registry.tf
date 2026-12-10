@@ -6,12 +6,14 @@
 # App images (apps/<repo>), which the nodes pull and Image Updater follows.
 resource "azurerm_container_registry" "apps" {
   name                   = "${replace(var.name_prefix, "-", "")}${random_string.suffix.result}"
-  location               = data.azurerm_resource_group.platform.location
-  resource_group_name    = data.azurerm_resource_group.platform.name
+  location               = local.resource_groups.platform.location
+  resource_group_name    = local.resource_groups.platform.name
   sku                    = var.registry_sku
   admin_enabled          = false
   anonymous_pull_enabled = false
-  tags                   = local.tags
+  # In a customer's network only its private endpoint serves it.
+  public_network_access_enabled = !local.private_endpoints
+  tags                          = local.tags
 }
 
 moved {
@@ -22,12 +24,14 @@ moved {
 # The platform's configuration: Helm charts Argo CD pulls as OCI artifacts.
 resource "azurerm_container_registry" "platform" {
   name                   = "${replace(var.name_prefix, "-", "")}cfg${random_string.suffix.result}"
-  location               = data.azurerm_resource_group.delivery.location
-  resource_group_name    = data.azurerm_resource_group.delivery.name
+  location               = local.resource_groups.delivery.location
+  resource_group_name    = local.resource_groups.delivery.name
   sku                    = var.registry_sku
   admin_enabled          = false
   anonymous_pull_enabled = false
-  tags                   = local.tags
+  # In a customer's network only its private endpoint serves it.
+  public_network_access_enabled = !local.private_endpoints
+  tags                          = local.tags
 }
 
 resource "azurerm_role_assignment" "registry_pull_nodes" {

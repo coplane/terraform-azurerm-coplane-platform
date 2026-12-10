@@ -9,8 +9,41 @@ variable "name_prefix" {
   default     = "coplane"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,30}[a-z0-9]$", var.name_prefix))
-    error_message = "Lowercase letters, digits and hyphens, 3-32 characters."
+    condition     = can(regex("^[a-z][a-z0-9-]{2,30}[a-z0-9]$", var.name_prefix))
+    error_message = "Lowercase letters, digits and hyphens, 4-32 characters: the Log Analytics workspace name needs at least 4."
+  }
+}
+
+variable "onboarding" {
+  description = "Who creates the resource groups, identities and role assignments: template, the customer's onboarding deployment (coplane/platform onboarding/azure), or terraform, this module, for a customer whose own engineers apply it (README.md, Onboarding in Terraform)"
+  type        = string
+  default     = "template"
+
+  validation {
+    condition     = contains(["template", "terraform"], var.onboarding)
+    error_message = "template or terraform."
+  }
+}
+
+variable "location" {
+  description = "Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups'"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.onboarding == "template" || var.location != null
+    error_message = "onboarding = terraform needs a location."
+  }
+}
+
+variable "contributor_role_definition_id" {
+  description = "Resource ID of the role ASO and the cluster get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.contributor_role_definition_id == null || can(regex("(?i)^(/subscriptions/[^/]+)?/providers/Microsoft.Authorization/roleDefinitions/[0-9a-f-]{36}$", var.contributor_role_definition_id))
+    error_message = "A role definition resource ID: /providers/Microsoft.Authorization/roleDefinitions/<guid>, optionally under /subscriptions/<id>."
   }
 }
 
@@ -22,8 +55,71 @@ variable "tags" {
 
 # ─── Network ─────────────────────────────────────────────────────────────────
 
+variable "network" {
+  description = "The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Postgres and ingress must already be delegated (to Microsoft.DBforPostgreSQL/flexibleServers and Microsoft.ServiceNetworking/trafficControllers), and ingress must be at least a /24. Private endpoints for the registries and the model account go in private_endpoints, and route_table_id is the node subnet's, which the cluster's identity can read"
+  type = object({
+    nodes             = string
+    postgres          = string
+    ingress           = string
+    private_endpoints = string
+    route_table_id    = optional(string)
+  })
+  default = null
+
+  validation {
+    condition = var.network == null || alltrue([
+      for id in [var.network.nodes, var.network.postgres, var.network.ingress, var.network.private_endpoints] :
+      can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+/subnets/[^/]+$", id))
+    ])
+    error_message = "Each subnet is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<vnet>/subnets/<subnet>."
+  }
+
+  validation {
+    condition     = try(var.network.route_table_id, null) == null || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/routeTables/[^/]+$", var.network.route_table_id))
+    error_message = "route_table_id is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/routeTables/<name>."
+  }
+
+  validation {
+    condition     = var.network == null || var.onboarding == "terraform"
+    error_message = "network needs onboarding = terraform: the onboarding template creates its own network."
+  }
+}
+
+variable "private_dns_zone_ids" {
+  description = "The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. Terraform doesn't update an endpoint's zone after creating it, so changing registry or openai later means replacing those private endpoints. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates"
+  type = object({
+    postgres = optional(string)
+    registry = optional(string)
+    openai   = optional(string)
+    blob     = optional(string)
+    vault    = optional(string)
+    aks      = optional(string)
+  })
+  default = {}
+
+  validation {
+    condition = alltrue([
+      for id in values(var.private_dns_zone_ids) :
+      id == null || can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/privateDnsZones/[^/]+$", id))
+    ])
+    error_message = "Each zone is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/privateDnsZones/<zone>."
+  }
+
+  validation {
+    condition     = var.network == null || var.private_dns_zone_ids.postgres != null
+    error_message = "network needs private_dns_zone_ids.postgres."
+  }
+
+  validation {
+    condition = var.network != null || alltrue([
+      for key in ["postgres", "registry", "openai", "blob", "vault"] : var.private_dns_zone_ids[key] == null
+    ])
+    error_message = "Only private_dns_zone_ids.aks applies without network: the module creates the Postgres zone and no private endpoints."
+  }
+}
+
 variable "vnet_cidr" {
-  description = "The cluster's VNet, at least a /20: nodes take the first /22, then Postgres the 9th /24 and ingress the 10th"
+  description = "The cluster's VNet when the module creates it (no network), at least a /20: nodes take the first /22, then Postgres the 9th /24 and ingress the 10th"
   type        = string
   default     = "10.0.0.0/16"
 
@@ -46,13 +142,13 @@ variable "service_cidr" {
 }
 
 variable "outbound_type" {
-  description = "How nodes reach the internet. Only loadBalancer for now: the others need a route table or NAT gateway on the node subnet, which this module doesn't create"
+  description = "How nodes reach the internet: loadBalancer, or userDefinedRouting through the customer's firewall, which needs network and a route table on the node subnet"
   type        = string
   default     = "loadBalancer"
 
   validation {
-    condition     = var.outbound_type == "loadBalancer"
-    error_message = "Only loadBalancer: userDefinedRouting and the NAT gateway modes need the node subnet's routing set up first, which this module doesn't do yet."
+    condition     = var.outbound_type == "loadBalancer" || (var.outbound_type == "userDefinedRouting" && var.network != null)
+    error_message = "loadBalancer, or userDefinedRouting with network."
   }
 }
 
@@ -153,8 +249,14 @@ variable "log_retention_days" {
 # ─── Apps ────────────────────────────────────────────────────────────────────
 
 variable "apps_domain" {
-  description = "Apps are served at <app>-<customer>[-<env>].<apps_domain>, delegated from its parent zone by hand"
+  description = "Apps are served at <app>-<customer>[-<env>].<apps_domain>"
   type        = string
+}
+
+variable "apps_dns_zone_enabled" {
+  description = "Create a public DNS zone for apps_domain, with a wildcard record to the ingress, to be delegated from its parent by hand. Turn it off when the customer serves the domain from its own DNS"
+  type        = bool
+  default     = true
 }
 
 variable "waf_mode" {
@@ -176,6 +278,11 @@ variable "registry_sku" {
   validation {
     condition     = contains(["Basic", "Standard", "Premium"], var.registry_sku)
     error_message = "One of Basic, Standard, Premium."
+  }
+
+  validation {
+    condition     = var.network == null || var.registry_sku == "Premium"
+    error_message = "With network the registries are reached through private endpoints, which need Premium."
   }
 }
 

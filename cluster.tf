@@ -2,8 +2,8 @@
 
 resource "azurerm_kubernetes_cluster" "this" {
   name                = var.name_prefix
-  location            = data.azurerm_resource_group.platform.location
-  resource_group_name = data.azurerm_resource_group.platform.name
+  location            = local.resource_groups.platform.location
+  resource_group_name = local.resource_groups.platform.name
   node_resource_group = "rg-${var.name_prefix}-nodes"
   dns_prefix          = var.name_prefix
   kubernetes_version  = var.kubernetes_version
@@ -21,8 +21,9 @@ resource "azurerm_kubernetes_cluster" "this" {
   # kubernetes provider (README.md, "Bootstrap").
   private_cluster_enabled             = var.private_cluster_enabled
   private_cluster_public_fqdn_enabled = false
-  private_dns_zone_id                 = var.private_cluster_enabled ? "System" : null
-  run_command_enabled                 = true
+  # A landing zone's central zone, so the customer's own DNS resolves the API server.
+  private_dns_zone_id = var.private_cluster_enabled ? coalesce(var.private_dns_zone_ids.aks, "System") : null
+  run_command_enabled = true
 
   dynamic "api_server_access_profile" {
     for_each = var.private_cluster_enabled ? [] : [1]
@@ -39,7 +40,7 @@ resource "azurerm_kubernetes_cluster" "this" {
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [data.azurerm_user_assigned_identity.onboarded["cluster"].id]
+    identity_ids = [local.identities["cluster"].id]
   }
 
   automatic_upgrade_channel = "patch"
@@ -71,7 +72,7 @@ resource "azurerm_kubernetes_cluster" "this" {
     min_count                    = var.system_node_pool.min_count
     max_count                    = var.system_node_pool.max_count
     zones                        = var.zones
-    vnet_subnet_id               = azurerm_subnet.nodes.id
+    vnet_subnet_id               = local.subnet_ids.nodes
     only_critical_addons_enabled = true
     os_sku                       = "AzureLinux"
     temporary_name_for_rotation  = "systemtmp"
@@ -96,6 +97,9 @@ resource "azurerm_kubernetes_cluster" "this" {
   lifecycle {
     ignore_changes = [default_node_pool[0].node_count]
   }
+
+  # AKS checks its identity's access to the node subnet and DNS zone when it creates the cluster.
+  depends_on = [azurerm_role_assignment.cluster]
 }
 
 resource "azurerm_kubernetes_cluster_node_pool" "apps" {
@@ -107,7 +111,7 @@ resource "azurerm_kubernetes_cluster_node_pool" "apps" {
   min_count             = var.app_node_pool.min_count
   max_count             = var.app_node_pool.max_count
   zones                 = var.zones
-  vnet_subnet_id        = azurerm_subnet.nodes.id
+  vnet_subnet_id        = local.subnet_ids.nodes
   os_sku                = "AzureLinux"
   tags                  = local.tags
 

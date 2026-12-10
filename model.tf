@@ -12,12 +12,14 @@ resource "azurerm_cognitive_account" "model" {
 
   name                  = local.model_name
   location              = coalesce(var.model.location, local.location)
-  resource_group_name   = data.azurerm_resource_group.platform.name
+  resource_group_name   = local.resource_groups.platform.name
   kind                  = "OpenAI"
   sku_name              = "S0"
   custom_subdomain_name = local.model_name
   local_auth_enabled    = false
-  tags                  = local.tags
+  # In a customer's network only its private endpoint serves it.
+  public_network_access_enabled = !local.private_endpoints
+  tags                          = local.tags
 }
 
 resource "azurerm_cognitive_deployment" "model" {
