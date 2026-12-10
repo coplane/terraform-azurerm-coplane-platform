@@ -142,7 +142,7 @@ another subscription stay stable across applies.
 | Cluster | Reader | The node subnet's route table, if given |
 | Cluster | Private DNS Zone Contributor | The `aks` zone, if given, for a private cluster |
 | ALB controller (`<prefix>-alb`) | AppGw for Containers Configuration Manager, Reader | `rg-<prefix>` |
-| ALB controller | Restricted Contributor, for join | The ingress subnet |
+| ALB controller | Reader | The ingress subnet |
 | cert-manager (`<prefix>-cert-manager`) | DNS Zone Contributor | The public app zone, if created |
 | App sync (`<prefix>-sync-apps`) | AcrPush | The app registry |
 | Platform sync (`<prefix>-sync-platform`) | AcrPush | The platform registry |

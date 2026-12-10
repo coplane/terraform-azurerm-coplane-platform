@@ -58,10 +58,10 @@ locals {
       alb-configuration = {
         identity = "alb", role = local.role_ids.alb_configuration_manager, scope = local.resource_groups.platform.id
       }
-      # Microsoft's bring-your-own deployment guide grants the controller join on the
-      # association subnet; the restricted Contributor allows join but no subnet writes.
+      # The controller reads the association subnet to reconcile it. Terraform creates the
+      # association, so the controller needs no join, despite Microsoft's guide.
       alb-ingress-subnet = {
-        identity = "alb", role = local.contributor_role, scope = local.subnet_ids.ingress
+        identity = "alb", role = local.role_ids.reader, scope = local.subnet_ids.ingress
       }
       alb-reader = {
         identity = "alb", role = local.role_ids.reader, scope = local.resource_groups.platform.id

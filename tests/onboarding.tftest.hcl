@@ -169,7 +169,7 @@ run "landing_zone" {
 
   assert {
     condition = alltrue([
-      for key in ["aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "cluster-nodes-subnet", "alb-ingress-subnet"] :
+      for key in ["aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "cluster-nodes-subnet"] :
       azurerm_role_assignment.onboarding[key].role_definition_id == var.contributor_role_definition_id
     ]) && length(azurerm_role_definition.contributor) == 0
     error_message = "The customer's contributor role is used wherever the restricted Contributor would be."
@@ -178,6 +178,11 @@ run "landing_zone" {
   assert {
     condition     = azurerm_role_assignment.onboarding["cluster-route-table"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
     error_message = "The cluster only reads the route table."
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.onboarding["alb-ingress-subnet"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+    error_message = "The ingress controller only reads the ingress subnet."
   }
 
   assert {
@@ -265,7 +270,7 @@ run "terraform_onboarding_defaults_to_a_restricted_contributor" {
 
   assert {
     condition = alltrue([
-      for key in ["aso-apps", "aso-postgres-subnet", "cluster-nodes-subnet", "alb-ingress-subnet"] :
+      for key in ["aso-apps", "aso-postgres-subnet", "cluster-nodes-subnet"] :
       endswith(azurerm_role_assignment.onboarding[key].role_definition_id, "/roleDefinitions/22222222-2222-2222-2222-222222222222")
     ])
     error_message = "Without the customer's role, the module's restricted Contributor is granted."
