@@ -37,7 +37,7 @@ variable "location" {
 }
 
 variable "contributor_role_definition_id" {
-  description = "Resource ID of the role ASO and the cluster get on their resource group and subnets, with onboarding = terraform. Default: the built-in Contributor. A customer can pass its own restricted Contributor"
+  description = "Resource ID of the role ASO, the cluster and the ALB controller get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor"
   type        = string
   default     = null
 }
@@ -85,6 +85,13 @@ variable "private_dns_zone_ids" {
   validation {
     condition     = var.network == null || var.private_dns_zone_ids.postgres != null
     error_message = "network needs private_dns_zone_ids.postgres."
+  }
+
+  validation {
+    condition = var.network != null || alltrue([
+      for key in ["postgres", "registry", "openai", "blob", "vault"] : var.private_dns_zone_ids[key] == null
+    ])
+    error_message = "Only private_dns_zone_ids.aks applies without network: the module creates the Postgres zone and no private endpoints."
   }
 }
 

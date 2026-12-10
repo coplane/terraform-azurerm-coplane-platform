@@ -127,6 +127,7 @@ run "landing_zone" {
       postgres = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.postgres.database.azure.com"
       registry = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.azurecr.io"
       blob     = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.blob.core.windows.net"
+      aks      = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
     }
   }
 
@@ -159,7 +160,7 @@ run "landing_zone" {
     condition = toset(keys(azurerm_role_assignment.onboarding)) == toset([
       "aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "aso-grant-app-data", "aso-grant-model",
       "aso-dns-postgres", "aso-dns-blob",
-      "cluster-nodes-subnet", "cluster-route-table",
+      "cluster-nodes-subnet", "cluster-route-table", "cluster-api-dns",
       "alb-configuration", "alb-reader", "alb-ingress-subnet",
       "app-push", "bundle-push",
     ])
@@ -168,10 +169,23 @@ run "landing_zone" {
 
   assert {
     condition = alltrue([
-      for key in ["aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "cluster-nodes-subnet", "cluster-route-table", "alb-ingress-subnet"] :
+      for key in ["aso-apps", "aso-postgres-subnet", "aso-private-endpoint-subnet", "cluster-nodes-subnet", "alb-ingress-subnet"] :
       azurerm_role_assignment.onboarding[key].role_definition_id == var.contributor_role_definition_id
+    ]) && length(azurerm_role_definition.contributor) == 0
+    error_message = "The customer's contributor role is used wherever the restricted Contributor would be."
+  }
+
+  assert {
+    condition     = azurerm_role_assignment.onboarding["cluster-route-table"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.Authorization/roleDefinitions/acdd72a7-3385-48ef-bd42-f606fba81ae7"
+    error_message = "The cluster only reads the route table."
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["aso-dns-postgres", "aso-dns-blob"] :
+      azurerm_role_assignment.onboarding[key].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000009/providers/Microsoft.Authorization/roleDefinitions/b12aa53e-6015-4669-85d0-8515ebb3ae7f"
     ])
-    error_message = "The customer's contributor role is used wherever Contributor would be."
+    error_message = "A grant on a zone in another subscription names its role in that subscription, as Azure reports it."
   }
 
   assert {
@@ -224,4 +238,85 @@ run "terraform_onboarding_needs_location" {
   }
 
   expect_failures = [var.location]
+}
+
+run "terraform_onboarding_defaults_to_a_restricted_contributor" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_role_definition.contributor, azurerm_role_assignment.onboarding]
+  }
+
+  override_resource {
+    target          = azurerm_role_definition.contributor
+    override_during = plan
+    values          = { role_definition_id = "22222222-2222-2222-2222-222222222222" }
+  }
+
+  variables {
+    onboarding               = "terraform"
+    location                 = "eastus2"
+    private_cluster_enabled  = false
+    api_authorized_ip_ranges = ["203.0.113.0/24"]
+    private_dns_zone_ids = {
+      aks = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg-dns/providers/Microsoft.Network/privateDnsZones/privatelink.eastus2.azmk8s.io"
+    }
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["aso-apps", "aso-postgres-subnet", "cluster-nodes-subnet", "alb-ingress-subnet"] :
+      endswith(azurerm_role_assignment.onboarding[key].role_definition_id, "/roleDefinitions/22222222-2222-2222-2222-222222222222")
+    ])
+    error_message = "Without the customer's role, the module's restricted Contributor is granted."
+  }
+
+  assert {
+    condition = alltrue([
+      for action in ["Microsoft.Authorization/*/Write", "Microsoft.Network/virtualNetworks/subnets/write", "Microsoft.Network/routeTables/routes/write"] :
+      contains(azurerm_role_definition.contributor[0].permissions[0].not_actions, action)
+    ])
+    error_message = "The module's Contributor can't write subnets, routes or role assignments."
+  }
+
+  assert {
+    condition     = !contains(keys(azurerm_role_assignment.onboarding), "cluster-api-dns")
+    error_message = "A public cluster's identity gets no grant on the API server zone."
+  }
+}
+
+run "zones_need_network" {
+  command = plan
+
+  variables {
+    private_dns_zone_ids = { blob = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/b" }
+  }
+
+  expect_failures = [var.private_dns_zone_ids]
+}
+
+run "landing_zone_needs_single_range_subnets" {
+  command = plan
+
+  plan_options {
+    target = [data.azurerm_subnet.customer]
+  }
+
+  override_data {
+    target = data.azurerm_subnet.customer["postgres"]
+    values = { address_prefixes = ["10.20.1.0/24", "10.30.1.0/24"] }
+  }
+
+  variables {
+    registry_sku = "Premium"
+    network = {
+      nodes             = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/a"
+      postgres          = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/b"
+      ingress           = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/c"
+      private_endpoints = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/d"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p" }
+  }
+
+  expect_failures = [data.azurerm_subnet.customer]
 }

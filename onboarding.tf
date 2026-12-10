@@ -19,9 +19,11 @@ locals {
     cognitive_openai_user     = "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd"
   }
 
-  built_in_role = { for key, id in local.role_ids : key => "/subscriptions/${local.subscription_id}/providers/Microsoft.Authorization/roleDefinitions/${id}" }
-
-  contributor_role = coalesce(var.contributor_role_definition_id, local.built_in_role.contributor)
+  # Assignments name roles by GUID, and the resource builds the full ID in the scope's
+  # subscription, as Azure reports it back. Otherwise a grant on a zone in another
+  # subscription plans a replacement on every apply. Only the customer's zones can be in
+  # another subscription.
+  contributor_role = var.contributor_role_definition_id != null ? reverse(split("/", var.contributor_role_definition_id))[0] : one(azurerm_role_definition.contributor[*].role_definition_id)
 
   # ASO may grant only these roles, only to service principals (each app's own managed
   # identity), and remove only assignments that match.
@@ -32,13 +34,11 @@ locals {
   app_data_role_ids = [local.role_ids.storage_blob_contributor, local.role_ids.key_vault_secrets_user, local.role_ids.key_vault_secrets_officer]
 
   # Zones ASO registers app databases and app private endpoints in.
-  aso_dns_zones = {
-    for key, id in {
-      postgres = local.postgres_dns_zone_id
-      blob     = var.private_dns_zone_ids.blob
-      vault    = var.private_dns_zone_ids.vault
-    } : key => id if id != null
-  }
+  # Keyed on the inputs: the module's own Postgres zone has no ID until it's created.
+  aso_dns_zones = merge(
+    { postgres = local.postgres_dns_zone_id },
+    { for key in ["blob", "vault"] : key => var.private_dns_zone_ids[key] if var.private_dns_zone_ids[key] != null },
+  )
 
   onboarding_assignments = !local.onboarded_in_terraform ? {} : merge(
     {
@@ -49,28 +49,28 @@ locals {
         identity = "aso", role = local.contributor_role, scope = local.subnet_ids.postgres
       }
       aso-grant-app-data = {
-        identity  = "aso", role = local.built_in_role.rbac_administrator, scope = local.resource_groups.apps.id
+        identity  = "aso", role = local.role_ids.rbac_administrator, scope = local.resource_groups.apps.id
         condition = replace(trimspace(local.grant_condition), "ROLE_IDS", join(", ", local.app_data_role_ids))
       }
       cluster-nodes-subnet = {
         identity = "cluster", role = local.contributor_role, scope = local.subnet_ids.nodes
       }
       alb-configuration = {
-        identity = "alb", role = local.built_in_role.alb_configuration_manager, scope = local.resource_groups.platform.id
+        identity = "alb", role = local.role_ids.alb_configuration_manager, scope = local.resource_groups.platform.id
       }
       # Microsoft's bring-your-own deployment guide grants the controller join on the
-      # association subnet; the contributor role allows join but no subnet writes.
+      # association subnet; the restricted Contributor allows join but no subnet writes.
       alb-ingress-subnet = {
         identity = "alb", role = local.contributor_role, scope = local.subnet_ids.ingress
       }
       alb-reader = {
-        identity = "alb", role = local.built_in_role.reader, scope = local.resource_groups.platform.id
+        identity = "alb", role = local.role_ids.reader, scope = local.resource_groups.platform.id
       }
       app-push = {
-        identity = "app-push", role = local.built_in_role.acr_push, scope = azurerm_container_registry.apps.id
+        identity = "app-push", role = local.role_ids.acr_push, scope = azurerm_container_registry.apps.id
       }
       bundle-push = {
-        identity = "bundle-push", role = local.built_in_role.acr_push, scope = azurerm_container_registry.platform.id
+        identity = "bundle-push", role = local.role_ids.acr_push, scope = azurerm_container_registry.platform.id
       }
     },
     local.created_network ? {} : {
@@ -78,29 +78,32 @@ locals {
         identity = "aso", role = local.contributor_role, scope = local.subnet_ids.private_endpoints
       }
     },
+    # AKS only reads the route table; the customer's network team owns its routes.
     try(var.network.route_table_id, null) == null ? {} : {
       cluster-route-table = {
-        identity = "cluster", role = local.contributor_role, scope = var.network.route_table_id
+        identity = "cluster", role = local.role_ids.reader, scope = var.network.route_table_id
       }
     },
     # Only the module's own zone needs no grant on a created network: AKS creates and links it.
-    var.private_dns_zone_ids.aks == null ? {} : {
+    !var.private_cluster_enabled || var.private_dns_zone_ids.aks == null ? {} : {
       cluster-api-dns = {
-        identity = "cluster", role = local.built_in_role.private_dns_contributor, scope = var.private_dns_zone_ids.aks
+        identity     = "cluster", role = local.role_ids.private_dns_contributor, scope = var.private_dns_zone_ids.aks
+        subscription = split("/", var.private_dns_zone_ids.aks)[2]
       }
     },
     { for key, id in local.aso_dns_zones : "aso-dns-${key}" => {
-      identity = "aso", role = local.built_in_role.private_dns_contributor, scope = id
+      identity     = "aso", role = local.role_ids.private_dns_contributor, scope = id
+      subscription = local.created_network ? local.subscription_id : split("/", id)[2]
     } },
     var.model == null ? {} : {
       aso-grant-model = {
-        identity  = "aso", role = local.built_in_role.rbac_administrator, scope = azurerm_cognitive_account.model[0].id
+        identity  = "aso", role = local.role_ids.rbac_administrator, scope = azurerm_cognitive_account.model[0].id
         condition = replace(trimspace(local.grant_condition), "ROLE_IDS", local.role_ids.cognitive_openai_user)
       }
     },
     var.apps_dns_zone_enabled ? {
       cert-manager-dns = {
-        identity = "cert-manager", role = local.built_in_role.dns_zone_contributor, scope = azurerm_dns_zone.apps[0].id
+        identity = "cert-manager", role = local.role_ids.dns_zone_contributor, scope = azurerm_dns_zone.apps[0].id
       }
     } : {},
   )
@@ -110,10 +113,46 @@ resource "azurerm_role_assignment" "onboarding" {
   for_each = local.onboarding_assignments
 
   scope              = each.value.scope
-  role_definition_id = each.value.role
+  role_definition_id = "/subscriptions/${try(each.value.subscription, local.subscription_id)}/providers/Microsoft.Authorization/roleDefinitions/${each.value.role}"
   principal_id       = local.identities[each.value.identity].principal_id
   principal_type     = "ServicePrincipal"
   description        = "CoPlane platform: ${each.key}"
   condition          = try(each.value.condition, null)
   condition_version  = try(each.value.condition, null) == null ? null : "2.0"
+}
+
+# Contributor without writes to networks, network security groups, route tables or role
+# assignments: on a subnet it can only read and join. Used where no
+# contributor_role_definition_id is given.
+resource "azurerm_role_definition" "contributor" {
+  count = local.onboarded_in_terraform && var.contributor_role_definition_id == null ? 1 : 0
+
+  name        = "CoPlane Platform Contributor (${var.name_prefix}, ${local.subscription_id})"
+  scope       = "/subscriptions/${local.subscription_id}"
+  description = "Contributor for the CoPlane platform's identities, without network or access writes."
+
+  permissions {
+    actions = ["*"]
+    not_actions = [
+      "Microsoft.Authorization/*/Delete",
+      "Microsoft.Authorization/*/Write",
+      "Microsoft.Authorization/elevateAccess/Action",
+      "Microsoft.Network/virtualNetworks/write",
+      "Microsoft.Network/virtualNetworks/delete",
+      "Microsoft.Network/virtualNetworks/subnets/write",
+      "Microsoft.Network/virtualNetworks/subnets/delete",
+      "Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write",
+      "Microsoft.Network/virtualNetworks/virtualNetworkPeerings/delete",
+      "Microsoft.Network/networkSecurityGroups/write",
+      "Microsoft.Network/networkSecurityGroups/delete",
+      "Microsoft.Network/networkSecurityGroups/securityRules/write",
+      "Microsoft.Network/networkSecurityGroups/securityRules/delete",
+      "Microsoft.Network/routeTables/write",
+      "Microsoft.Network/routeTables/delete",
+      "Microsoft.Network/routeTables/routes/write",
+      "Microsoft.Network/routeTables/routes/delete",
+    ]
+  }
+
+  assignable_scopes = ["/subscriptions/${local.subscription_id}"]
 }

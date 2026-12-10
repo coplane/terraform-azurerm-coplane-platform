@@ -99,8 +99,9 @@ In a customer's landing zone the network team owns the VNet, its routes and its 
 | `ingress` | Application Gateway for Containers, at least a /24 | Delegation to `Microsoft.ServiceNetworking/trafficControllers` |
 | `private_endpoints` | Private endpoints for the registries, the model account and app resources | Nothing |
 
-All four must be in the provider's subscription. `private_dns_zone_ids` names the customer's
-central private DNS zones. `postgres` is required. Private endpoints register in `registry`,
+All four must be in the provider's subscription, and the VNet and each subnet must have a
+single address range: the platform's network policy takes one range for each.
+`private_dns_zone_ids` names the customer's central private DNS zones. `postgres` is required. Private endpoints register in `registry`,
 `openai`, `blob` and `vault`; leave a zone out where the customer's Azure Policy registers
 records itself. `aks` holds a private API server's name in the customer's DNS instead of a
 zone AKS creates.
@@ -119,24 +120,29 @@ zones, for the platform to put app resources behind private endpoints.
 With `onboarding = "terraform"` and a `location`, the module creates the resource groups
 (`prevent_destroy`; no network group with `network`) and the identities itself, and grants
 each identity only what it needs, at the narrowest scope. CoPlane's own application gets no
-role. Whoever applies needs to create role assignments, for example Owner or Role Based
-Access Control Administrator on the subscription.
+role. Whoever applies needs to create role assignments and, without
+`contributor_role_definition_id`, a role definition: for example Owner or User Access
+Administrator on the subscription. Role Based Access Control Administrator is enough only
+with the customer's own role.
 
-`contributor_role_definition_id` replaces the built-in Contributor wherever it's granted. A
-customer can pass a restricted Contributor that can't write subnets, route tables or role
-assignments: every grant below works with one, since on a subnet it needs only to read and
-join.
+Where the table says Contributor, the module creates and grants a restricted Contributor:
+Contributor without writes to networks, network security groups, route tables or role
+assignments. On a subnet it can only read and join, which is all these identities need. A
+customer can pass its own restricted Contributor in `contributor_role_definition_id`
+instead. Each grant names its role in the subscription of its scope, so grants on zones in
+another subscription stay stable across applies.
 
 | Identity | Role | Scope |
 |---|---|---|
-| ASO (`<prefix>-aso`) | Contributor (or the customer's) | `rg-<prefix>-apps`, the Postgres subnet, the private endpoint subnet |
+| ASO (`<prefix>-aso`) | Restricted Contributor | `rg-<prefix>-apps`, the Postgres subnet, the private endpoint subnet |
 | ASO | Role Based Access Control Administrator, with a condition: only Storage Blob Data Contributor, Key Vault Secrets User and Key Vault Secrets Officer, only to service principals | `rg-<prefix>-apps` |
 | ASO | Role Based Access Control Administrator, with a condition: only Cognitive Services OpenAI User, only to service principals | The model account |
 | ASO | Private DNS Zone Contributor | The `postgres`, `blob` and `vault` zones given |
-| Cluster (`<prefix>-cluster`) | Contributor (or the customer's) | The node subnet and its route table |
-| Cluster | Private DNS Zone Contributor | The `aks` zone, if given |
+| Cluster (`<prefix>-cluster`) | Restricted Contributor | The node subnet |
+| Cluster | Reader | The node subnet's route table, if given |
+| Cluster | Private DNS Zone Contributor | The `aks` zone, if given, for a private cluster |
 | ALB controller (`<prefix>-alb`) | AppGw for Containers Configuration Manager, Reader | `rg-<prefix>` |
-| ALB controller | Contributor (or the customer's), for join | The ingress subnet |
+| ALB controller | Restricted Contributor, for join | The ingress subnet |
 | cert-manager (`<prefix>-cert-manager`) | DNS Zone Contributor | The public app zone, if created |
 | App sync (`<prefix>-sync-apps`) | AcrPush | The app registry |
 | Platform sync (`<prefix>-sync-platform`) | AcrPush | The platform registry |
@@ -310,7 +316,7 @@ the app nodes and as the caller.
 | <a name="input_argocd"></a> [argocd](#input\_argocd) | The Argo CD AKS extension: its pinned version, and whether to run Redis highly available (needs four nodes) | <pre>object({<br/>    extension_version = optional(string, "1.0.20")<br/>    high_availability = optional(bool, true)<br/>  })</pre> | `{}` | no |
 | <a name="input_bundle_push_subject"></a> [bundle\_push\_subject](#input\_bundle\_push\_subject) | GitHub OIDC subject that may publish the platform bundle. Default: coplane/platform's publish-config-<name> environment, by GitHub's ID-based subject | `string` | `null` | no |
 | <a name="input_cluster_admin_principal_ids"></a> [cluster\_admin\_principal\_ids](#input\_cluster\_admin\_principal\_ids) | Entra object IDs (users, groups or service principals) with cluster admin in Kubernetes | `list(string)` | `[]` | no |
-| <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO and the cluster get on their resource group and subnets, with onboarding = terraform. Default: the built-in Contributor. A customer can pass its own restricted Contributor | `string` | `null` | no |
+| <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO, the cluster and the ALB controller get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor | `string` | `null` | no |
 | <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
 | <a name="input_location"></a> [location](#input\_location) | Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups' | `string` | `null` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | How long control plane audit, sign-in, ingress and WAF logs are kept | `number` | `365` | no |

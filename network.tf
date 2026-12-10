@@ -42,6 +42,13 @@ data "azurerm_subnet" "customer" {
   name                 = each.value.name
   virtual_network_name = each.value.vnet
   resource_group_name  = each.value.resource_group
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.address_prefixes) == 1
+      error_message = "Subnet ${each.value.name} has more than one address range. The platform supports one range per subnet."
+    }
+  }
 }
 
 data "azurerm_virtual_network" "customer" {
@@ -49,6 +56,13 @@ data "azurerm_virtual_network" "customer" {
 
   name                = local.customer_subnets.nodes.vnet
   resource_group_name = local.customer_subnets.nodes.resource_group
+
+  lifecycle {
+    postcondition {
+      condition     = length(self.address_space) == 1
+      error_message = "VNet ${self.name} has more than one address range. The platform supports one range per VNet."
+    }
+  }
 }
 
 resource "azurerm_virtual_network" "this" {
