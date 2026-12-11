@@ -69,7 +69,7 @@ platform resource group's. The root pins the provider exactly, sets
 `subscription_id` on the provider and keeps `prevent_deletion_if_contains_resources = true`.
 State lives in the customer's own subscription, in the storage account the onboarding
 deployment creates in `rg-<prefix>` (its `stateStorageAccount` output; coplane/platform
-`onboarding/azure/README.md`, Terraform state). It accepts Entra ID sign-in only, so the
+`onboarding/azure/public/README.md`, What the template creates). It accepts Entra ID sign-in only, so the
 backend uses `use_azuread_auth`, and whoever applies (CoPlane's service principal, which
 onboarding grants access) needs Storage Blob Data Contributor on it. A root keeps a partial
 `azurerm` backend and is initialised with:
@@ -238,9 +238,34 @@ Only the two push identities write to the registries. One app push identity serv
 app on the cluster, so one app's builds could move another app's tags; it can't reach the
 platform registry.
 
-The subscription also needs these resource providers registered: ContainerService,
-ContainerRegistry, ServiceNetworking, Network, ManagedIdentity, OperationalInsights,
-Insights, CognitiveServices, DBforPostgreSQL, KeyVault, Storage and KubernetesConfiguration.
+### Resource providers
+
+A new subscription can create a kind of resource only once its resource provider is
+registered. The platform uses these: CognitiveServices, Compute (the cluster's nodes),
+ContainerRegistry, ContainerService, DBforPostgreSQL, Insights, KeyVault,
+KubernetesConfiguration (the Argo CD extension), ManagedIdentity, Network,
+OperationalInsights, ServiceNetworking and Storage.
+
+A root can register exactly those through its `azurerm` provider, so the customer registers
+nothing:
+
+```hcl
+provider "azurerm" {
+  resource_provider_registrations = "none"
+  resource_providers_to_register = [
+    "Microsoft.CognitiveServices", "Microsoft.Compute", "Microsoft.ContainerRegistry",
+    "Microsoft.ContainerService", "Microsoft.DBforPostgreSQL", "Microsoft.Insights",
+    "Microsoft.KeyVault", "Microsoft.KubernetesConfiguration", "Microsoft.ManagedIdentity",
+    "Microsoft.Network", "Microsoft.OperationalInsights", "Microsoft.ServiceNetworking",
+    "Microsoft.Storage",
+  ]
+}
+```
+
+Registering needs Contributor on the subscription. Azure Service Operator can't register
+providers, because its roles are on resource groups, so the ones it uses must be registered
+before an app is created; the first apply does that. A customer whose policy blocks
+registration registers this list once instead, and the provider then finds them registered.
 
 ## Bootstrap
 
