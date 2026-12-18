@@ -7,12 +7,18 @@ cd "$(dirname "$0")/.."
 
 registry=registry:2@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373
 image=$(sed -n 's/^ *sync_image *= *"\(.*\)"$/\1/p' sync.tf)
-net=sync-test-$$
-trap 'docker rm -f source target >/dev/null 2>&1; docker network rm "$net" >/dev/null 2>&1' EXIT
+# Names unique to this run, so cleanup only touches what the run started. The registries are
+# reached by their network aliases, source and target.
+run=sync-test-$$
+net=$run
+trap 'docker rm -f "$run-source" "$run-target" >/dev/null 2>&1; docker network rm "$net" >/dev/null 2>&1' EXIT
 docker network create "$net" >/dev/null
-for name in source target; do
-  docker run -d --rm --name "$name" --network "$net" -e REGISTRY_STORAGE_DELETE_ENABLED=true "$registry" >/dev/null
-done
+start() {
+  docker run -d --rm --name "$run-$1" --network "$net" --network-alias "$1" \
+    -e REGISTRY_STORAGE_DELETE_ENABLED=true "$registry" >/dev/null
+}
+start source
+start target
 
 # regctl in the sync image, configured for plain-HTTP registries, with sync.sh at /sync.
 regctl() {
@@ -65,10 +71,10 @@ check "the failure names the app" "$(grep -c 'error: copying apps/ledger' <<<"$o
 release ledger v3 staging
 
 # An unreachable target fails the run instead of looking up to date.
-docker stop target >/dev/null
+docker stop "$run-target" >/dev/null
 set +e; sync >/dev/null 2>&1; status=$?; set -e
 check "an unreachable target fails the run" "$status" 1
-docker run -d --rm --name target --network "$net" "$registry" >/dev/null
+start target
 until regctl regctl repo ls target:5000 >/dev/null 2>&1; do sleep 1; done
 sync >/dev/null
 check "an empty target recovers in one run" "$(digest target:5000/apps/ledger:staging)" "$(digest source:5000/apps/ledger:staging)"

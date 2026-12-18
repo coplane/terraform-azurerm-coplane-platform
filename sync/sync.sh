@@ -79,10 +79,13 @@ sync_chart() {
 
 sync_platform() {
   system="${PREFIX}system"
+  list_repos
   printf '%s\n' "$repos" | grep -qxF "$system" || { echo "sync: nothing published yet"; return; }
   tags=$(regctl tag ls "$SOURCE/$system") || { fail "listing $SOURCE/$system"; return; }
   snapshot=$(printf '%s\n' "$tags" | newest_up_to 999999999.999999999.999999999)
   [ -n "$snapshot" ] || { echo "sync: nothing published yet"; return; }
+  # Listed again after reading the snapshot: every chart it names was pushed before it.
+  list_repos
   complete=true
   for repo in $repos; do
     [ "$repo" = "$system" ] && continue
@@ -95,11 +98,13 @@ sync_platform() {
   if $complete; then sync_chart "$system" "$snapshot"; else fail "holding $system:$snapshot until the other charts copy"; fi
 }
 
-all=$(regctl repo ls "$SOURCE") || { echo "sync: error: listing $SOURCE's repositories" >&2; exit 1; }
-repos=$(printf '%s\n' "$all" | awk -v prefix="$PREFIX" 'index($0, prefix) == 1')
+list_repos() {
+  all=$(regctl repo ls "$SOURCE") || { echo "sync: error: listing $SOURCE's repositories" >&2; exit 1; }
+  repos=$(printf '%s\n' "$all" | awk -v prefix="$PREFIX" 'index($0, prefix) == 1')
+}
 
 case "${MODE:-}" in
-  apps) for repo in $repos; do sync_app "$repo"; done ;;
+  apps) list_repos; for repo in $repos; do sync_app "$repo"; done ;;
   platform) sync_platform ;;
   *) echo "sync: error: MODE is apps or platform" >&2; exit 1 ;;
 esac
