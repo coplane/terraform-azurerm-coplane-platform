@@ -336,3 +336,38 @@ variable "argocd" {
   })
   default = {}
 }
+
+variable "release_sync" {
+  description = "Copy releases in from the registries CoPlane publishes this customer's releases to, when nothing outside the network can push to the cluster's registries (README, Release sync)"
+  type = object({
+    # CoPlane's tenant, and the identity there with AcrPull on both source registries.
+    tenant_id = string
+    client_id = string
+    # Login servers, <name>.azurecr.io.
+    apps_registry     = string
+    platform_registry = string
+    schedule          = optional(string, "*/2 * * * *")
+  })
+  default = null
+
+  validation {
+    condition = var.release_sync == null || alltrue([
+      for server in [try(var.release_sync.apps_registry, ""), try(var.release_sync.platform_registry, "")] :
+      can(regex("^[a-z0-9]+\\.azurecr\\.io$", server))
+    ])
+    error_message = "release_sync's registries are login servers, <name>.azurecr.io."
+  }
+
+  validation {
+    condition = var.release_sync == null || alltrue([
+      for id in [try(var.release_sync.tenant_id, ""), try(var.release_sync.client_id, "")] :
+      can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", id))
+    ])
+    error_message = "release_sync's tenant_id and client_id are GUIDs."
+  }
+
+  validation {
+    condition     = var.release_sync == null || (length(var.app_push_subjects) == 0 && var.bundle_push_subject == null)
+    error_message = "With release_sync, releases reach the registries only through the sync: leave out app_push_subjects and bundle_push_subject."
+  }
+}

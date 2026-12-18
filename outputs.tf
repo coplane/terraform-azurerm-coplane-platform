@@ -37,44 +37,48 @@ output "bootstrap" {
 # platformImages and revision aren't infrastructure and are added by hand. repoURL has no
 # scheme: Argo CD uses workload identity only for a Helm repository with OCI enabled.
 output "platform_settings" {
-  value = merge({
-    name                  = var.name
-    cloud                 = "azure"
-    repoURL               = "${azurerm_container_registry.platform.login_server}/${var.platform_repository}"
-    argocdServer          = "https://kubernetes.default.svc"
-    domain                = var.apps_domain
-    appRegistry           = "${azurerm_container_registry.apps.login_server}/apps/"
-    subscriptionID        = local.subscription_id
-    tenantID              = data.azurerm_client_config.current.tenant_id
-    location              = local.resource_groups.platform.location
-    oidcIssuerURL         = azurerm_kubernetes_cluster.this.oidc_issuer_url
-    appsResourceGroupID   = local.resource_groups.apps.id
-    platformResourceGroup = local.resource_groups.platform.name
-    vnetCIDR              = local.vnet_cidr
-    ingressSubnetCIDR     = local.ingress_subnet_cidr
-    ingressID             = azurerm_application_load_balancer.this.id
-    ingressFrontend       = azurerm_application_load_balancer_frontend.apps.name
-    wafPolicyID           = azurerm_web_application_firewall_policy.apps.id
-    certificatesClientID  = local.identities["cert-manager"].client_id
-    operatorClientID      = local.identities["aso"].client_id
-    ingressClientID       = local.identities["alb"].client_id
-    imageUpdaterClientID  = azurerm_user_assigned_identity.argocd.client_id
-    delivery              = "pull"
-    clusterName           = azurerm_kubernetes_cluster.this.name
-    bundlePushClientID    = local.identities["bundle-push"].client_id
-    appPushClientID       = local.identities["app-push"].client_id
-    postgresSubnetID      = local.subnet_ids.postgres
-    postgresSubnetCIDR    = local.postgres_subnet_cidr
-    # Apps' network policy allows HTTPS to it. Empty in a network the module creates.
-    privateEndpointSubnetCIDR = local.created_network ? "" : one(data.azurerm_subnet.customer["private_endpoints"].address_prefixes)
-    postgresDNSZoneID         = local.postgres_dns_zone_id
-    dbSku                     = var.database.sku
-    dbTier                    = var.database.tier
-    dbZone                    = var.database.zone
-    dbBackupRetentionDays     = tostring(var.database.backup_retention_days)
-    modelEndpoint             = try(azurerm_cognitive_account.model[0].endpoint, "")
-    modelDeployment           = try(azurerm_cognitive_deployment.model[0].name, "")
-    modelAccountID            = try(azurerm_cognitive_account.model[0].id, "")
+  value = merge(
+    # With release_sync, releases sign in as CoPlane's identities instead, from its delivery root.
+    var.release_sync == null ? {
+      bundlePushClientID = local.identities["bundle-push"].client_id
+      appPushClientID    = local.identities["app-push"].client_id
+    } : {},
+    {
+      name                  = var.name
+      cloud                 = "azure"
+      repoURL               = "${azurerm_container_registry.platform.login_server}/${var.platform_repository}"
+      argocdServer          = "https://kubernetes.default.svc"
+      domain                = var.apps_domain
+      appRegistry           = "${azurerm_container_registry.apps.login_server}/apps/"
+      subscriptionID        = local.subscription_id
+      tenantID              = data.azurerm_client_config.current.tenant_id
+      location              = local.resource_groups.platform.location
+      oidcIssuerURL         = azurerm_kubernetes_cluster.this.oidc_issuer_url
+      appsResourceGroupID   = local.resource_groups.apps.id
+      platformResourceGroup = local.resource_groups.platform.name
+      vnetCIDR              = local.vnet_cidr
+      ingressSubnetCIDR     = local.ingress_subnet_cidr
+      ingressID             = azurerm_application_load_balancer.this.id
+      ingressFrontend       = azurerm_application_load_balancer_frontend.apps.name
+      wafPolicyID           = azurerm_web_application_firewall_policy.apps.id
+      certificatesClientID  = local.identities["cert-manager"].client_id
+      operatorClientID      = local.identities["aso"].client_id
+      ingressClientID       = local.identities["alb"].client_id
+      imageUpdaterClientID  = azurerm_user_assigned_identity.argocd.client_id
+      delivery              = "pull"
+      clusterName           = azurerm_kubernetes_cluster.this.name
+      postgresSubnetID      = local.subnet_ids.postgres
+      postgresSubnetCIDR    = local.postgres_subnet_cidr
+      # Apps' network policy allows HTTPS to it. Empty in a network the module creates.
+      privateEndpointSubnetCIDR = local.created_network ? "" : one(data.azurerm_subnet.customer["private_endpoints"].address_prefixes)
+      postgresDNSZoneID         = local.postgres_dns_zone_id
+      dbSku                     = var.database.sku
+      dbTier                    = var.database.tier
+      dbZone                    = var.database.zone
+      dbBackupRetentionDays     = tostring(var.database.backup_retention_days)
+      modelEndpoint             = try(azurerm_cognitive_account.model[0].endpoint, "")
+      modelDeployment           = try(azurerm_cognitive_deployment.model[0].name, "")
+      modelAccountID            = try(azurerm_cognitive_account.model[0].id, "")
   }, local.landing_zone_settings)
 }
 
@@ -86,5 +90,14 @@ locals {
       blobDNSZoneID           = var.private_dns_zone_ids.blob
       vaultDNSZoneID          = var.private_dns_zone_ids.vault
     } : key => value if value != null
+  }
+}
+
+# CoPlane's identity in release_sync trusts these, with the cluster's OIDC issuer.
+output "release_sync_subjects" {
+  description = "The service accounts the release sync signs in to CoPlane's registries as, and the cluster's OIDC issuer they're issued by. Empty without release_sync"
+  value = {
+    issuer   = var.release_sync == null ? "" : azurerm_kubernetes_cluster.this.oidc_issuer_url
+    subjects = values(local.sync_subjects)
   }
 }

@@ -41,7 +41,12 @@ locals {
     local.bundle_push_subject == null ? {} : { bundle = { identity = "bundle-push", subject = local.bundle_push_subject } },
   )
 
-  bundle_push_subject = local.onboarded_in_terraform ? var.bundle_push_subject : coalesce(var.bundle_push_subject, "repo:coplane@167843566/platform@1408721221:environment:publish-config-${var.name}")
+  # A synced cluster's push identities trust only its sync service accounts (sync.tf).
+  bundle_push_subject = (
+    var.release_sync != null ? null :
+    local.onboarded_in_terraform ? var.bundle_push_subject :
+    coalesce(var.bundle_push_subject, "repo:coplane@167843566/platform@1408721221:environment:publish-config-${var.name}")
+  )
 
   controller_identity_ids = merge(
     { for key, identity in local.identities : key => identity.id if contains(keys(local.controllers), key) },

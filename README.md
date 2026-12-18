@@ -108,8 +108,8 @@ zone AKS creates.
 
 With `network` the registries (which must then be Premium) and the model account have
 public network access turned off and are reached through private endpoints. Nothing outside
-the network can push to them, so releases reach them through a sync job in the customer's
-environment. `apps_dns_zone_enabled = false` leaves out the public zone for `apps_domain`
+the network can push to them, so releases reach them through the cluster's own release sync
+(see [Release sync](#release-sync)). `apps_dns_zone_enabled = false` leaves out the public zone for `apps_domain`
 when the customer serves the domain from its own DNS.
 
 `platform_settings` then also carries `privateEndpointSubnetID` and the `blob` and `vault`
@@ -149,7 +149,9 @@ another subscription stay stable across applies.
 
 The kubelet identity and Argo CD get AcrPull, and `cluster_admin_principal_ids` cluster
 admin, in either mode. The sync identities get no GitHub credential unless
-`app_push_subjects` or `bundle_push_subject` names one.
+`app_push_subjects` or `bundle_push_subject` names one. With `release_sync` each trusts only its
+CronJob's service account: the module refuses `app_push_subjects` and `bundle_push_subject`, and
+drops the default publish-config credential.
 
 ## CI
 
@@ -190,6 +192,9 @@ the seed use the caller's `az login`.
 | `blobDNSZoneID`, `vaultDNSZoneID` | The customer's zones that app storage and vault endpoints register in; empty where Azure Policy registers them |
 | `dbSku`, `dbTier`, `dbZone`, `dbBackupRetentionDays` | `var.database`, passed through |
 | `modelEndpoint`, `modelDeployment`, `modelAccountID` | The OpenAI account's endpoint, deployment and resource ID; empty without a model. The platform's app definition grants each app Cognitive Services OpenAI User on `modelAccountID` |
+
+With `release_sync`, `platform_settings` has no `appPushClientID` or `bundlePushClientID`. Those
+settings and the `publish*` settings come from CoPlane's delivery root instead.
 
 `bootstrap` holds the client IDs the controllers are installed with (Argo CD, ALB
 controller, ASO), both registries' login servers, and the app push and bundle push client IDs.
@@ -312,6 +317,56 @@ scheduled.
 `az aks command invoke` remains the break-glass path into a private cluster. Its pod runs on
 the app nodes and as the caller.
 
+## Release sync
+
+With `release_sync`, CoPlane publishes the customer's releases to two registries of its own,
+one for app images and one for the platform configuration, and the cluster copies them into
+its own registries. Use it when nothing outside the network can push to the cluster's
+registries.
+
+Two CronJobs in the `platform-sync` namespace, `sync-apps` and `sync-platform`, run every two
+minutes by default (`release_sync.schedule`). The interval is how often a Job starts: a release
+reaches the cluster's registry within the interval plus the copy, then Argo CD or Image Updater
+picks it up on its own polling. Each one:
+
+1. Signs in to CoPlane's registry as `release_sync.client_id`, an identity in CoPlane's
+   tenant with AcrPull on both source registries. That identity trusts the CronJob's service
+   account through a federated credential, so no registry password or token exists. CoPlane
+   adds the credential from the `release_sync_subjects` output: the cluster's OIDC issuer and
+   the two subjects.
+2. Signs in to the cluster's registry as its push identity (`<prefix>-sync-apps` or
+   `<prefix>-sync-platform`), through the registry's private endpoint. Each push identity
+   has AcrPush on one registry only, so an app release can't change the platform
+   configuration that Argo CD applies.
+3. Copies, with `regctl` (`sync/sync.sh`), what the cluster runs, not the whole history:
+   - `sync-apps`, in each repository under `apps/`: the `staging` and `prod` tags, and the
+     `<commit>-<digest prefix>` tag that names the same image, by digest. The history stays
+     in CoPlane's registry. A rollback moves a tag there, and the next run copies that image.
+   - `sync-platform`, under `<platform_repository>/`: one consistent set of charts. Publishing
+     pushes the `system` chart last, so its newest version is a snapshot. The job copies each
+     other chart at its newest version up to that one, then `system`, and holds `system`
+     back while any other chart fails. One CoPlane registry can hold all of a customer's
+     clusters' configuration, each under its own `platform_repository`.
+
+   It never deletes anything. A failure in one repository doesn't stop the others, and the
+   run then fails, so a failed Job means something didn't arrive. It checks that each copy
+   kept its digest. `tests/sync.sh` runs it against two local registries (needs Docker).
+
+`terraform_data.sync` applies the namespace, the script, the service accounts, the
+CronJobs and a network policy through AKS run command, like the seed. The platform bundle
+doesn't contain them: the sync delivers the bundle, so it must exist before the first bundle
+does, and a broken bundle can't stop the sync that would deliver its fix. A cluster's first
+bundle arrives within one run of the sync, and the seeded Application keeps retrying until
+it does.
+
+The network policy allows the pods DNS and HTTPS only. The customer's firewall must allow the
+nodes HTTPS to both source registries, `<name>.azurecr.io` and their data endpoints,
+`<name>.<region>.data.azurecr.io`. The job's image, `ghcr.io/regclient/regctl` (Alpine,
+pinned by digest), comes from ghcr.io, which the controllers already need.
+
+The pods run as the push identities. So anyone with cluster admin can write to the cluster's
+registries, but app pods, the kubelet and Argo CD can still only pull.
+
 <!-- BEGIN_TF_DOCS -->
 ## Requirements
 
@@ -358,6 +413,7 @@ the app nodes and as the caller.
 | <a name="input_private_cluster_enabled"></a> [private\_cluster\_enabled](#input\_private\_cluster\_enabled) | Serve the Kubernetes API only inside the VNet. When false, it is public and limited to api\_authorized\_ip\_ranges | `bool` | `true` | no |
 | <a name="input_private_dns_zone_ids"></a> [private\_dns\_zone\_ids](#input\_private\_dns\_zone\_ids) | The customer's central private DNS zones, by resource ID, with network. postgres (a zone ending in .postgres.database.azure.com) is required. Private endpoints register in registry (privatelink.azurecr.io), openai (privatelink.openai.azure.com), blob and vault for app resources; leave one out if the customer's Azure Policy registers that zone's records. Terraform doesn't update an endpoint's zone after creating it, so changing registry or openai later means replacing those private endpoints. aks (privatelink.<region>.azmk8s.io) holds a private API server's name instead of a zone AKS creates | <pre>object({<br/>    postgres = optional(string)<br/>    registry = optional(string)<br/>    openai   = optional(string)<br/>    blob     = optional(string)<br/>    vault    = optional(string)<br/>    aks      = optional(string)<br/>  })</pre> | `{}` | no |
 | <a name="input_registry_sku"></a> [registry\_sku](#input\_registry\_sku) | Container registry tier | `string` | `"Standard"` | no |
+| <a name="input_release_sync"></a> [release\_sync](#input\_release\_sync) | Copy releases in from the registries CoPlane publishes this customer's releases to, when nothing outside the network can push to the cluster's registries (README, Release sync) | <pre>object({<br/>    # CoPlane's tenant, and the identity there with AcrPull on both source registries.<br/>    tenant_id = string<br/>    client_id = string<br/>    # Login servers, <name>.azurecr.io.<br/>    apps_registry     = string<br/>    platform_registry = string<br/>    schedule          = optional(string, "*/2 * * * *")<br/>  })</pre> | `null` | no |
 | <a name="input_service_cidr"></a> [service\_cidr](#input\_service\_cidr) | Range Kubernetes services get addresses from. Must not overlap the VNet or pod\_cidr | `string` | `"10.245.0.0/16"` | no |
 | <a name="input_sku_tier"></a> [sku\_tier](#input\_sku\_tier) | AKS pricing tier. Standard has the uptime SLA; Free is for sandboxes | `string` | `"Standard"` | no |
 | <a name="input_system_node_pool"></a> [system\_node\_pool](#input\_system\_node\_pool) | Nodes for AKS's own system pods only | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 3)<br/>  })</pre> | `{}` | no |
@@ -376,5 +432,6 @@ the app nodes and as the caller.
 | <a name="output_cluster_name"></a> [cluster\_name](#output\_cluster\_name) | n/a |
 | <a name="output_get_credentials"></a> [get\_credentials](#output\_get\_credentials) | Adds the cluster to kubeconfig. A private cluster is reachable only from its VNet; use az aks command invoke otherwise |
 | <a name="output_platform_settings"></a> [platform\_settings](#output\_platform\_settings) | coplane/platform clusters/<name>/settings.yaml data. workosClientID, demoWorkosOrgID, platformImages and revision aren't infrastructure and are added by hand. repoURL has no scheme: Argo CD uses workload identity only for a Helm repository with OCI enabled. |
+| <a name="output_release_sync_subjects"></a> [release\_sync\_subjects](#output\_release\_sync\_subjects) | The service accounts the release sync signs in to CoPlane's registries as, and the cluster's OIDC issuer they're issued by. Empty without release\_sync |
 | <a name="output_resource_group_name"></a> [resource\_group\_name](#output\_resource\_group\_name) | n/a |
 <!-- END_TF_DOCS -->
