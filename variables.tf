@@ -365,4 +365,9 @@ variable "release_sync" {
     ])
     error_message = "release_sync's tenant_id and client_id are GUIDs."
   }
+
+  validation {
+    condition     = var.release_sync == null || (length(var.app_push_subjects) == 0 && var.bundle_push_subject == null)
+    error_message = "With release_sync, releases reach the registries only through the sync: leave out app_push_subjects and bundle_push_subject."
+  }
 }

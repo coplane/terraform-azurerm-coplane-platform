@@ -115,6 +115,7 @@ locals {
                       { name = "SOURCE", value = sync.source },
                       { name = "TARGET", value = sync.target },
                       { name = "PREFIX", value = sync.prefix },
+                      { name = "MODE", value = key },
                       { name = "SOURCE_TENANT_ID", value = var.release_sync.tenant_id },
                       { name = "SOURCE_CLIENT_ID", value = var.release_sync.client_id },
                       { name = "REGCTL_CONFIG", value = "/tmp/regctl.json" },

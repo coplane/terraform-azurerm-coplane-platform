@@ -149,8 +149,9 @@ another subscription stay stable across applies.
 
 The kubelet identity and Argo CD get AcrPull, and `cluster_admin_principal_ids` cluster
 admin, in either mode. The sync identities get no GitHub credential unless
-`app_push_subjects` or `bundle_push_subject` names one. With `release_sync` each trusts its
-CronJob's service account instead.
+`app_push_subjects` or `bundle_push_subject` names one. With `release_sync` each trusts only its
+CronJob's service account: the module refuses `app_push_subjects` and `bundle_push_subject`, and
+drops the default publish-config credential.
 
 ## CI
 
@@ -324,7 +325,9 @@ its own registries. Use it when nothing outside the network can push to the clus
 registries.
 
 Two CronJobs in the `platform-sync` namespace, `sync-apps` and `sync-platform`, run every two
-minutes by default (`release_sync.schedule`). Each one:
+minutes by default (`release_sync.schedule`). The interval is how often a Job starts: a release
+reaches the cluster's registry within the interval plus the copy, then Argo CD or Image Updater
+picks it up on its own polling. Each one:
 
 1. Signs in to CoPlane's registry as `release_sync.client_id`, an identity in CoPlane's
    tenant with AcrPull on both source registries. That identity trusts the CronJob's service
@@ -335,14 +338,19 @@ minutes by default (`release_sync.schedule`). Each one:
    `<prefix>-sync-platform`), through the registry's private endpoint. Each push identity
    has AcrPush on one registry only, so an app release can't change the platform
    configuration that Argo CD applies.
-3. Copies every tag that is missing from the cluster's registry, and every other tag whose
-   digest changed, with `regctl` (`sync/sync.sh`). `sync-apps` copies the repositories under
-   `apps/`, and `sync-platform` those under `<platform_repository>/`. So one CoPlane
-   registry can hold the configuration of all of a customer's clusters, each under its own
-   `platform_repository`. A release's `<commit>-<digest prefix>`
-   tags and chart versions never move, so the job only checks that those exist. It compares
-   the moving tags, `staging` and `prod`, on each run. It copies the `system` chart last,
-   because its Applications name the other charts. It never deletes anything.
+3. Copies, with `regctl` (`sync/sync.sh`), what the cluster runs, not the whole history:
+   - `sync-apps`, in each repository under `apps/`: the `staging` and `prod` tags, and the
+     `<commit>-<digest prefix>` tag that names the same image, by digest. The history stays
+     in CoPlane's registry. A rollback moves a tag there, and the next run copies that image.
+   - `sync-platform`, under `<platform_repository>/`: one consistent set of charts. Publishing
+     pushes the `system` chart last, so its newest version is a snapshot. The job copies each
+     other chart at its newest version up to that one, then `system`, and holds `system`
+     back while any other chart fails. One CoPlane registry can hold all of a customer's
+     clusters' configuration, each under its own `platform_repository`.
+
+   It never deletes anything. A failure in one repository doesn't stop the others, and the
+   run then fails, so a failed Job means something didn't arrive. It checks that each copy
+   kept its digest. `tests/sync.sh` runs it against two local registries (needs Docker).
 
 `terraform_data.sync` applies the namespace, the script, the service accounts, the
 CronJobs and a network policy through AKS run command, like the seed. The platform bundle

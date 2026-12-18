@@ -62,7 +62,7 @@ run "sync" {
   command = plan
 
   plan_options {
-    target = [azurerm_federated_identity_credential.sync, terraform_data.sync]
+    target = [azurerm_federated_identity_credential.sync, azurerm_federated_identity_credential.push, terraform_data.sync]
   }
 
   override_resource {
@@ -99,6 +99,11 @@ run "sync" {
       azurerm_federated_identity_credential.sync["apps"].issuer == "https://eastus2.oic.prod-aks.azure.com/tenant/cluster/"
     )
     error_message = "Each push identity trusts only its own CronJob's service account."
+  }
+
+  assert {
+    condition     = length(azurerm_federated_identity_credential.push) == 0
+    error_message = "A synced cluster's push identities trust no GitHub job, not even publish-config's default."
   }
 
   assert {
@@ -151,6 +156,26 @@ run "sync_needs_login_servers" {
       tenant_id         = "11111111-1111-1111-1111-111111111111"
       client_id         = "22222222-2222-2222-2222-222222222222"
       apps_registry     = "https://coplaneacmeapps.azurecr.io"
+      platform_registry = "coplaneacmecfg.azurecr.io"
+    }
+  }
+
+  expect_failures = [var.release_sync]
+}
+
+run "sync_excludes_github_pushes" {
+  command = plan
+
+  plan_options {
+    target = [azurerm_federated_identity_credential.sync]
+  }
+
+  variables {
+    app_push_subjects = { invoices-prod = "repo:coplane@1/invoices@2:environment:prod" }
+    release_sync = {
+      tenant_id         = "11111111-1111-1111-1111-111111111111"
+      client_id         = "22222222-2222-2222-2222-222222222222"
+      apps_registry     = "coplaneacmeapps.azurecr.io"
       platform_registry = "coplaneacmecfg.azurecr.io"
     }
   }
