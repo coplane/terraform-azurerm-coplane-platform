@@ -22,10 +22,10 @@ for _, ref in ipairs(obj.spec.parentRefs or {}) do
           if condition.type == "Programmed" and condition.status == "True" then programmed = true end
         end
       end
-      ready = accepted and resolved and programmed
+      ready = accepted and resolved%{ if require_programmed } and programmed%{ endif }
     end
   end
   if not ready then return hs end
 end
-return {status = "Healthy", message = "Current route parents accepted and programmed"}
+return {status = "Healthy", message = "Current route parents accepted%{ if require_programmed } and programmed%{ endif }"}
 
