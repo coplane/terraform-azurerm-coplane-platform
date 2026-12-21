@@ -7,9 +7,9 @@
 # the same image. History stays in CoPlane's registry: a rollback moves a tag there, and the next
 # run copies that image.
 #
-# MODE=platform: one consistent set of charts. publish-config.yml pushes the system chart last,
-# so the newest system version is a snapshot: each other chart at its newest version up to that
-# one, then system.
+# MODE=platform: the newest system chart, which is a release: its coplane.com/charts annotation
+# names each other chart's version. Those are copied first, then system, so Argo CD never sees a
+# system whose charts are missing.
 set -u
 
 failed=0
@@ -36,12 +36,10 @@ if [ -n "${AZURE_FEDERATED_TOKEN_FILE:-}" ]; then
   login "$TARGET" "$AZURE_TENANT_ID" "$AZURE_CLIENT_ID"
 fi
 
-# Prints the newest x.y.z version on stdin that isn't newer than $1.
-newest_up_to() {
-  awk -F. -v max="$1" '
-    BEGIN { split(max, m, ".") }
+# Prints the newest x.y.z version on stdin.
+newest() {
+  awk -F. '
     !/^[0-9]+\.[0-9]+\.[0-9]+$/ { next }
-    $1 > m[1] || ($1 == m[1] && ($2 > m[2] || ($2 == m[2] && $3 > m[3]))) { next }
     !best || $1 > b[1] || ($1 == b[1] && ($2 > b[2] || ($2 == b[2] && $3 > b[3]))) { best = $0; split($0, b, ".") }
     END { if (best) print best }'
 }
@@ -82,20 +80,24 @@ sync_platform() {
   list_repos
   printf '%s\n' "$repos" | grep -qxF "$system" || { echo "sync: nothing published yet"; return; }
   tags=$(regctl tag ls "$SOURCE/$system") || { fail "listing $SOURCE/$system"; return; }
-  snapshot=$(printf '%s\n' "$tags" | newest_up_to 999999999.999999999.999999999)
-  [ -n "$snapshot" ] || { echo "sync: nothing published yet"; return; }
-  # Listed again after reading the snapshot: every chart it names was pushed before it.
-  list_repos
+  release=$(printf '%s\n' "$tags" | newest)
+  [ -n "$release" ] || { echo "sync: nothing published yet"; return; }
+  config=$(regctl manifest get "$SOURCE/$system:$release" --format '{{.Config.Digest}}') &&
+    metadata=$(regctl blob get "$SOURCE/$system" "$config") || { fail "reading $system:$release"; return; }
+  case "$metadata" in
+    *'"coplane.com/charts"'*) ;;
+    *) fail "$system:$release doesn't name its charts"; return ;;
+  esac
+  charts=$(printf '%s' "$metadata" | sed -n 's/.*"coplane\.com\/charts" *: *"\([^"]*\)".*/\1/p')
   complete=true
-  for repo in $repos; do
-    [ "$repo" = "$system" ] && continue
-    tags=$(regctl tag ls "$SOURCE/$repo") || { fail "listing $SOURCE/$repo"; complete=false; continue; }
-    version=$(printf '%s\n' "$tags" | newest_up_to "$snapshot")
-    [ -n "$version" ] || continue
-    sync_chart "$repo" "$version" || complete=false
+  for pair in $(printf '%s' "$charts" | tr ',' ' '); do
+    name=${pair%%=*} version=${pair#*=}
+    if ! printf '%s' "$name" | grep -qxE '[a-z0-9]+(-[a-z0-9]+)*' || ! printf '%s' "$version" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+'; then
+      fail "$system:$release names an invalid chart: $pair"; complete=false; continue
+    fi
+    sync_chart "$PREFIX$name" "$version" || complete=false
   done
-  # system names the other charts, so it waits until they're all there.
-  if $complete; then sync_chart "$system" "$snapshot"; else fail "holding $system:$snapshot until the other charts copy"; fi
+  if $complete; then sync_chart "$system" "$release"; else fail "holding $system:$release until its charts copy"; fi
 }
 
 list_repos() {

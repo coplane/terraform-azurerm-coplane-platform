@@ -342,10 +342,11 @@ picks it up on its own polling. Each one:
    - `sync-apps`, in each repository under `apps/`: the `staging` and `prod` tags, and the
      `<commit>-<digest prefix>` tag that names the same image, by digest. The history stays
      in CoPlane's registry. A rollback moves a tag there, and the next run copies that image.
-   - `sync-platform`, under `<platform_repository>/`: one consistent set of charts. Publishing
-     pushes the `system` chart last, so its newest version is a snapshot. The job copies each
-     other chart at its newest version up to that one, then `system`, and holds `system`
-     back while any other chart fails. One CoPlane registry can hold all of a customer's
+   - `sync-platform`, under `<platform_repository>/`: the newest `system` chart, which is a
+     release. It pins every other chart's version, and its `coplane.com/charts` annotation
+     lists them (`<chart>=<version>,...`). The job copies those versions first, then
+     `system`, and holds `system` back while any of them fails, so Argo CD never sees a
+     `system` whose charts are missing. One CoPlane registry can hold all of a customer's
      clusters' configuration, each under its own `platform_repository`.
 
    It never deletes anything. A failure in one repository doesn't stop the others, and the

@@ -23,13 +23,19 @@ start target
 # regctl in the sync image, configured for plain-HTTP registries, with sync.sh at /sync.
 regctl() {
   docker run --rm -i --network "$net" -v "$PWD/sync:/sync:ro" -e REGCTL_CONFIG=/tmp/regctl.json \
-    -e SOURCE=source:5000 -e TARGET=target:5000 -e MODE="${MODE:-apps}" -e PREFIX="${PREFIX:-apps/}" \
+    -e SOURCE=source:5000 -e TARGET=target:5000 -e MODE="${MODE:-apps}" -e PREFIX="${PREFIX:-apps/}" -e CONFIG="${CONFIG:-}" \
     --entrypoint sh "$image" -c 'regctl registry set source:5000 --tls disabled >/dev/null &&
       regctl registry set target:5000 --tls disabled >/dev/null && "$@"' sh "$@"
 }
 sync() { regctl sh /sync/sync.sh; }
 put() { echo "$2" | regctl regctl artifact put --artifact-type application/vnd.coplane.test "$1" >/dev/null; }
 digest() { regctl regctl image digest "$1" 2>/dev/null || echo missing; }
+# A system chart: its config holds the chart's metadata, as Helm's does, with the charts it names.
+system() {
+  CONFIG="{\"name\":\"system\",\"version\":\"${1##*:}\"${2+,\"annotations\":{\"coplane.com/charts\":\"$2\"\}}}" \
+    regctl sh -c 'printf %s "$CONFIG" > /tmp/config.json && echo "$0" | regctl artifact put --artifact-type application/vnd.coplane.test \
+      --config-type application/vnd.cncf.helm.config.v1+json --config-file /tmp/config.json "$1" >/dev/null' "$1" "$1"
+}
 # Points tag $2 at the image $1 already names, within one registry.
 tag() { regctl regctl image copy "$1" "${1%:*}:$2" >/dev/null; }
 kept() { local d; d=$(digest "$1"); echo "${1%:*}:abcdef0-${d:7:12}"; }
@@ -79,13 +85,13 @@ until regctl regctl repo ls target:5000 >/dev/null 2>&1; do sleep 1; done
 sync >/dev/null
 check "an empty target recovers in one run" "$(digest target:5000/apps/ledger:staging)" "$(digest source:5000/apps/ledger:staging)"
 
-# Platform: the newest system version is the snapshot; newer charts wait for their system.
+# Platform: the newest system version is the release, and names each chart's version.
 export MODE=platform PREFIX=lz/
 check "nothing published yet is fine" "$(sync)" "sync: nothing published yet
 sync: up to date with source:5000"
 put source:5000/lz/app:0.1.0 a1
 put source:5000/lz/certs:0.1.0 c1
-put source:5000/lz/system:0.1.0 s1
+system source:5000/lz/system:0.1.0 "app=0.1.0,certs=0.1.0"
 put source:5000/apps/other:0.9.0 x
 sync >/dev/null
 check "a chart reaches the target" "$(digest target:5000/lz/app:0.1.0)" "$(digest source:5000/lz/app:0.1.0)"
@@ -93,20 +99,29 @@ check "system reaches the target" "$(digest target:5000/lz/system:0.1.0)" "$(dig
 check "repositories outside the prefix are left alone" "$(digest target:5000/apps/other:0.9.0)" missing
 
 put source:5000/lz/app:0.10.0 a2
-put source:5000/lz/system:0.10.0 s2
+system source:5000/lz/system:0.10.0 "app=0.10.0,certs=0.1.0"
 put source:5000/lz/app:0.11.0 a3
 sync >/dev/null
-check "the chart in the snapshot is copied, by version order" "$(digest target:5000/lz/app:0.10.0)" "$(digest source:5000/lz/app:0.10.0)"
-check "a chart newer than system waits" "$(digest target:5000/lz/app:0.11.0)" missing
+check "the version system names is copied" "$(digest target:5000/lz/app:0.10.0)" "$(digest source:5000/lz/app:0.10.0)"
+check "a version no system names yet waits" "$(digest target:5000/lz/app:0.11.0)" missing
 check "system follows" "$(digest target:5000/lz/system:0.10.0)" "$(digest source:5000/lz/system:0.10.0)"
 
 put source:5000/lz/certs:0.12.0 c2
 broken=$(regctl regctl manifest get source:5000/lz/certs:0.12.0 --format '{{range .Layers}}{{.Digest}}{{end}}')
 regctl regctl blob delete source:5000/lz/certs "$broken"
-put source:5000/lz/system:0.12.0 s3
+system source:5000/lz/system:0.12.0 "app=0.11.0,certs=0.12.0"
 set +e; out=$(sync 2>&1); status=$?; set -e
 check "a failed chart fails the run" "$status" 1
 check "system waits for a chart that failed" "$(digest target:5000/lz/system:0.12.0)" missing
 check "the other charts still copy" "$(digest target:5000/lz/app:0.11.0)" "$(digest source:5000/lz/app:0.11.0)"
+
+system source:5000/lz/system:0.13.0
+set +e; out=$(sync 2>&1); status=$?; set -e
+check "a system without its chart list fails the run" "$status:$(grep -c "doesn't name its charts" <<<"$out")" "1:1"
+
+system source:5000/lz/system:0.14.0 "app=0.11.0,../certs=0.1.0"
+set +e; out=$(sync 2>&1); status=$?; set -e
+check "an invalid chart name fails the run" "$status:$(grep -c 'invalid chart' <<<"$out")" "1:1"
+check "and holds system" "$(digest target:5000/lz/system:0.14.0)" missing
 
 echo "tests/sync.sh: $passed passed"
