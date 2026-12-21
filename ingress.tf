@@ -1,5 +1,6 @@
 locals {
-  use_agc = var.ingress_mode == "agc_public"
+  use_agc            = var.ingress_mode == "agc_public"
+  ingress_private_ip = local.use_agc ? null : coalesce(var.ingress_private_ip, cidrhost(local.nodes_subnet_cidr, -2))
 }
 
 # Changing controllers requires a parallel gateway and a DNS cutover.
@@ -32,7 +33,62 @@ resource "azapi_update_resource" "application_routing" {
     }
   }
 
+  lifecycle {
+    precondition {
+      condition     = cidrhost("${local.ingress_private_ip}/${split("/", local.nodes_subnet_cidr)[1]}", 0) == cidrhost(local.nodes_subnet_cidr, 0)
+      error_message = "ingress_private_ip must be in the node subnet, ${local.nodes_subnet_cidr}."
+    }
+  }
+
   depends_on = [azurerm_kubernetes_cluster_node_pool.apps]
+}
+
+# The gateway writes its access logs to stdout. The agent's own settings can't collect a
+# single namespace, so the rule drops every other namespace's logs before they are stored.
+resource "azurerm_monitor_data_collection_rule" "gateway_logs" {
+  count = local.use_agc ? 0 : 1
+
+  name                = "${var.name_prefix}-gateway-logs"
+  location            = local.resource_groups.platform.location
+  resource_group_name = local.resource_groups.platform.name
+  tags                = local.tags
+
+  data_sources {
+    extension {
+      name           = "ContainerInsightsExtension"
+      extension_name = "ContainerInsights"
+      streams        = ["Microsoft-ContainerLogV2"]
+      extension_json = jsonencode({
+        dataCollectionSettings = {
+          interval               = "1m"
+          namespaceFilteringMode = "Off"
+          enableContainerLogV2   = true
+        }
+      })
+    }
+  }
+
+  destinations {
+    log_analytics {
+      name                  = "workspace"
+      workspace_resource_id = azurerm_log_analytics_workspace.this.id
+    }
+  }
+
+  data_flow {
+    streams       = ["Microsoft-ContainerLogV2"]
+    destinations  = ["workspace"]
+    transform_kql = "source | where PodNamespace == 'platform-ingress'"
+  }
+}
+
+resource "azurerm_monitor_data_collection_rule_association" "gateway_logs" {
+  count = local.use_agc ? 0 : 1
+
+  # The agent looks for this name.
+  name                    = "ContainerInsightsExtension"
+  target_resource_id      = azurerm_kubernetes_cluster.this.id
+  data_collection_rule_id = azurerm_monitor_data_collection_rule.gateway_logs[0].id
 }
 
 resource "azurerm_application_load_balancer" "this" {

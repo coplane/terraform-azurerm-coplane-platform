@@ -67,6 +67,22 @@ variable "ingress_mode" {
   }
 }
 
+variable "ingress_private_ip" {
+  description = "Fixed private address of the internal load balancer, in the node subnet, for the customer's DNS to point at. Only with ingress_mode = aks_private. Default: the subnet's last usable address"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ingress_private_ip == null || can(cidrhost("${var.ingress_private_ip}/32", 0))
+    error_message = "ingress_private_ip is an IPv4 address, such as 10.20.3.254."
+  }
+
+  validation {
+    condition     = var.ingress_private_ip == null || var.ingress_mode == "aks_private"
+    error_message = "ingress_private_ip needs ingress_mode = aks_private."
+  }
+}
+
 variable "network" {
   description = "The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Delegate Postgres to Microsoft.DBforPostgreSQL/flexibleServers. Only agc_public requires an ingress subnet of at least /24 delegated to Microsoft.ServiceNetworking/trafficControllers. Private endpoints for the registries and the model account go in private_endpoints, and route_table_id is the node subnet's, which the cluster's identity can read"
   type = object({

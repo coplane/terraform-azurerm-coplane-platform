@@ -28,6 +28,7 @@ locals {
   }
 
   vnet_cidr            = local.created_network ? var.vnet_cidr : one(data.azurerm_virtual_network.customer[0].address_space)
+  nodes_subnet_cidr    = local.created_network ? one(azurerm_subnet.nodes[0].address_prefixes) : one(data.azurerm_subnet.customer["nodes"].address_prefixes)
   postgres_subnet_cidr = local.created_network ? one(azurerm_subnet.postgres[0].address_prefixes) : one(data.azurerm_subnet.customer["postgres"].address_prefixes)
   ingress_subnet_cidr  = !local.use_agc ? null : local.created_network ? one(azurerm_subnet.ingress[0].address_prefixes) : one(data.azurerm_subnet.customer["ingress"].address_prefixes)
   postgres_dns_zone_id = local.created_network ? azurerm_private_dns_zone.postgres[0].id : var.private_dns_zone_ids.postgres

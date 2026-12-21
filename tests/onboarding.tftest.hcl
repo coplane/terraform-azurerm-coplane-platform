@@ -400,7 +400,7 @@ run "public_ingress_by_default" {
 run "private_aks_landing_zone" {
   command = plan
   plan_options {
-    target = [data.azurerm_subnet.customer, azurerm_dns_cname_record.apps, azurerm_application_load_balancer_security_policy.apps, azurerm_application_load_balancer_subnet_association.this, azurerm_monitor_diagnostic_setting.ingress, azapi_update_resource.application_routing, azurerm_role_assignment.onboarding, azurerm_federated_identity_credential.controller]
+    target = [data.azurerm_subnet.customer, azurerm_dns_cname_record.apps, azurerm_application_load_balancer_security_policy.apps, azurerm_application_load_balancer_subnet_association.this, azurerm_monitor_diagnostic_setting.ingress, azapi_update_resource.application_routing, azurerm_monitor_data_collection_rule_association.gateway_logs, azurerm_role_assignment.onboarding, azurerm_federated_identity_credential.controller]
   }
   variables {
     ingress_mode = "aks_private"
@@ -438,6 +438,17 @@ run "private_aks_landing_zone" {
     )
     error_message = "AKS must own the Gateway API definitions and routing controller."
   }
+  assert {
+    condition     = local.ingress_private_ip == "10.20.1.254"
+    error_message = "The gateway takes the node subnet's last usable address by default."
+  }
+  assert {
+    condition = (
+      azurerm_monitor_data_collection_rule_association.gateway_logs[0].name == "ContainerInsightsExtension" &&
+      one(azurerm_monitor_data_collection_rule.gateway_logs[0].data_flow).transform_kql == "source | where PodNamespace == 'platform-ingress'"
+    )
+    error_message = "Only the gateway's logs are stored."
+  }
 }
 
 run "private_agc_is_not_available" {
@@ -462,4 +473,36 @@ run "public_landing_zone_needs_agc_subnet" {
     private_dns_zone_ids = { postgres = "/subscriptions/x/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p" }
   }
   expect_failures = [var.network]
+}
+
+run "private_ip_outside_node_subnet" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_private_ip = "10.20.2.10"
+    ingress_mode       = "aks_private"
+    onboarding         = "terraform"
+    location           = "eastus2"
+    registry_sku       = "Premium"
+    network = {
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/nodes"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/postgres"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/pe"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p.postgres.database.azure.com" }
+  }
+  expect_failures = [azapi_update_resource.application_routing]
+}
+
+run "private_ip_needs_private_mode" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_private_ip = "10.20.1.10"
+  }
+  expect_failures = [var.ingress_private_ip]
 }

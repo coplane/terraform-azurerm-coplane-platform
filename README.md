@@ -44,7 +44,7 @@ With the default public ingress, the module creates:
   (GitHub's ID-based subjects, `repo:<owner>@<owner id>/<repo>@<repo id>:environment:<env>`).
 - An Azure OpenAI account and model deployment (optional).
 - A Log Analytics workspace with the control plane's full audit, reads included (`kube-audit`), and
-  sign-in (`guard`) logs and the ingress's access and WAF logs.
+  sign-in (`guard`) logs and the ingress's access logs, plus its WAF logs in public mode.
 
 It never manages anything that holds customer data, or the resource group that does, so no
 Terraform change can destroy app data.
@@ -91,13 +91,15 @@ lease locking and versions all worked with Entra sign-in, and account-key access
 
 The default `ingress_mode = "agc_public"` keeps Application Gateway for Containers, its WAF and the public wildcard record.
 
-For a new private cluster, set `ingress_mode = "aks_private"`. The module enables [managed Gateway API and application routing](https://learn.microsoft.com/en-us/azure/aks/app-routing-gateway-api) through AzAPI. Configure the AzAPI provider for the same tenant and subscription as AzureRM. The platform bundle requests an internal load balancer on the node subnet. This mode omits the AGC resources, ALB controller grants and Azure WAF.
+For a new private cluster, set `ingress_mode = "aks_private"`. The module enables [managed Gateway API and application routing](https://learn.microsoft.com/en-us/azure/aks/app-routing-gateway-api) through AzAPI. Configure the AzAPI provider for the same tenant and subscription as AzureRM. The platform bundle requests an internal load balancer on the node subnet. This mode omits the AGC resources and Azure WAF. With `onboarding = "terraform"` it also omits the ALB controller's identity and grants. The onboarding template still creates them, and nothing uses them.
 
-Use the `cluster-settings-aks-private` component in coplane/platform with the `ingressMode` and `podCIDR` outputs from `platform_settings`. The customer manages the internal wildcard record. Point it at the private address of the `apps` gateway in `platform-ingress`. If the Service changes, make sure that the record still matches its private address.
+Use the `cluster-settings-aks-private` component in coplane/platform with the `ingressMode`, `ingressPrivateIP` and `podCIDR` outputs from `platform_settings`. The gateway keeps the address in `ingressPrivateIP` when its Service is recreated. The customer manages the internal wildcard record and points it at that address. By default the address is the last usable one in the node subnet. Set `ingress_private_ip` to choose another free address in that subnet, and keep it out of use by anything else.
+
+The gateway's access logs go to the `ContainerLogV2` table of the module's Log Analytics workspace for `log_retention_days`. The Azure Monitor agent reads every pod's output on the nodes. The data collection rule stores only the `platform-ingress` namespace and drops the rest before storage. The client address in a log entry is often a node's address, because the load balancer can forward a request through another node. A customer's firewall must allow the [agent's endpoints](https://learn.microsoft.com/en-us/azure/azure-monitor/containers/kubernetes-monitoring-firewall).
 
 The optional public DNS zone supports certificate issuance. Private mode creates no public wildcard record. If the customer manages DNS, arrange certificate issuance before the HTTPS test.
 
-For existing clusters, apply the upgrade with the original mode first. Terraform records that mode and rejects later switches. A migration needs a separate gateway and a DNS cutover. Private AGC remains unavailable.
+For existing clusters, apply the upgrade with the original mode first. Terraform records that mode and rejects later switches. A plan with `-target` can skip that check, so do not change `ingress_mode` with `-target`. A migration needs a separate gateway and a DNS cutover. Private AGC remains unavailable.
 
 ## Landing zone
 
@@ -195,7 +197,8 @@ the seed use the caller's `az login`.
 | `appsResourceGroupID`, `platformResourceGroup` | The onboarding resource groups |
 | `vnetCIDR`, `ingressSubnetCIDR`, `postgresSubnetCIDR`, `postgresSubnetID` | The network |
 | `privateEndpointSubnetCIDR` | The private-endpoint subnet's range, which apps may reach over HTTPS; empty in a network the module creates |
-| `ingressMode`, `podCIDR` | Cluster ingress mode and, for private AKS, the proxy pod range |
+| `ingressMode` | Cluster ingress mode |
+| `ingressPrivateIP`, `podCIDR` (private only) | The internal load balancer's address and the proxy pod range |
 | `ingressID`, `ingressFrontend`, `wafPolicyID` (public only) | Application Gateway for Containers and its WAF policy |
 | `certificatesClientID` | cert-manager's identity |
 | `postgresDNSZoneID` | The private DNS zone app databases register in |
@@ -361,6 +364,7 @@ the app nodes and as the caller.
 | <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO and the cluster get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor | `string` | `null` | no |
 | <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
 | <a name="input_ingress_mode"></a> [ingress\_mode](#input\_ingress\_mode) | Ingress for a new cluster: agc\_public uses Application Gateway for Containers with WAF. aks\_private uses AKS application routing with an internal load balancer. | `string` | `"agc_public"` | no |
+| <a name="input_ingress_private_ip"></a> [ingress\_private\_ip](#input\_ingress\_private\_ip) | Fixed private address of the internal load balancer, in the node subnet, for the customer's DNS to point at. Only with ingress\_mode = aks\_private. Default: the subnet's last usable address | `string` | `null` | no |
 | <a name="input_location"></a> [location](#input\_location) | Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups' | `string` | `null` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | How long control plane audit, sign-in, ingress and WAF logs are kept | `number` | `365` | no |
 | <a name="input_maintenance_window"></a> [maintenance\_window](#input\_maintenance\_window) | Weekly window in which AKS applies Kubernetes patches and node image updates. At least 4 hours | <pre>object({<br/>    day_of_week    = optional(string, "Sunday")<br/>    start_time     = optional(string, "02:00")<br/>    utc_offset     = optional(string, "+00:00")<br/>    duration_hours = optional(number, 4)<br/>  })</pre> | `{}` | no |

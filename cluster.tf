@@ -94,6 +94,16 @@ resource "azurerm_kubernetes_cluster" "this" {
     dns_service_ip      = cidrhost(var.service_cidr, 10)
   }
 
+  # Collects the private gateway's access logs (ingress.tf).
+  dynamic "oms_agent" {
+    for_each = local.use_agc ? [] : [1]
+
+    content {
+      log_analytics_workspace_id      = azurerm_log_analytics_workspace.this.id
+      msi_auth_for_monitoring_enabled = true
+    }
+  }
+
   lifecycle {
     ignore_changes = [default_node_pool[0].node_count]
   }

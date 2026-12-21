@@ -77,7 +77,10 @@ output "platform_settings" {
     ingressFrontend   = azurerm_application_load_balancer_frontend.apps[0].name
     wafPolicyID       = azurerm_web_application_firewall_policy.apps[0].id
     ingressClientID   = local.identities["alb"].client_id
-  } : { podCIDR = var.pod_cidr })
+    } : {
+    ingressPrivateIP = local.ingress_private_ip
+    podCIDR          = var.pod_cidr
+  })
 }
 
 locals {
