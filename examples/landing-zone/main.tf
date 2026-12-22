@@ -71,6 +71,15 @@ module "platform" {
   registry_sku          = "Premium"
   apps_dns_zone_enabled = false
 
+  # Nothing outside the network can push to the registries, so the cluster copies releases in
+  # from CoPlane's registries for this customer. CoPlane supplies these values.
+  release_sync = {
+    tenant_id         = "00000000-0000-0000-0000-000000000000"
+    client_id         = "00000000-0000-0000-0000-000000000000"
+    apps_registry     = "coplaneexampleapps.azurecr.io"
+    platform_registry = "coplaneexamplecfg.azurecr.io"
+  }
+
   cluster_admin_principal_ids = ["00000000-0000-0000-0000-000000000000"]
 }
 
@@ -80,4 +89,8 @@ output "platform_settings" {
 
 output "bootstrap" {
   value = module.platform.bootstrap
+}
+
+output "release_sync_subjects" {
+  value = module.platform.release_sync_subjects
 }
