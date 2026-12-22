@@ -38,13 +38,17 @@ resource "azapi_update_resource" "application_routing" {
       condition     = cidrhost("${local.ingress_private_ip}/${split("/", local.nodes_subnet_cidr)[1]}", 0) == cidrhost(local.nodes_subnet_cidr, 0)
       error_message = "ingress_private_ip must be in the node subnet, ${local.nodes_subnet_cidr}."
     }
+    precondition {
+      condition     = !contains([for host in [0, 1, 2, 3, -1] : cidrhost(local.nodes_subnet_cidr, host)], local.ingress_private_ip)
+      error_message = "Azure reserves the first four addresses and the last address of ${local.nodes_subnet_cidr}. Choose another ingress_private_ip."
+    }
   }
 
   depends_on = [azurerm_kubernetes_cluster_node_pool.apps]
 }
 
-# The gateway writes its access logs to stdout. The agent's own settings can't collect a
-# single namespace, so the rule drops every other namespace's logs before they are stored.
+# The gateway writes its access logs to stdout. coplane/platform's agent settings keep other
+# pods' logs on the node. This filter drops any that still arrive, before they are stored.
 resource "azurerm_monitor_data_collection_rule" "gateway_logs" {
   count = local.use_agc ? 0 : 1
 

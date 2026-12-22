@@ -496,6 +496,72 @@ run "private_ip_outside_node_subnet" {
   expect_failures = [azapi_update_resource.application_routing]
 }
 
+run "private_ip_reserved_at_start" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_private_ip = "10.20.1.3"
+    ingress_mode       = "aks_private"
+    onboarding         = "terraform"
+    location           = "eastus2"
+    registry_sku       = "Premium"
+    network = {
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/nodes"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/postgres"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/pe"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p.postgres.database.azure.com" }
+  }
+  expect_failures = [azapi_update_resource.application_routing]
+}
+
+run "private_ip_reserved_at_end" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_private_ip = "10.20.1.255"
+    ingress_mode       = "aks_private"
+    onboarding         = "terraform"
+    location           = "eastus2"
+    registry_sku       = "Premium"
+    network = {
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/nodes"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/postgres"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/pe"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p.postgres.database.azure.com" }
+  }
+  expect_failures = [azapi_update_resource.application_routing]
+}
+
+run "private_ip_first_usable" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_private_ip = "10.20.1.4"
+    ingress_mode       = "aks_private"
+    onboarding         = "terraform"
+    location           = "eastus2"
+    registry_sku       = "Premium"
+    network = {
+      nodes             = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/nodes"
+      postgres          = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/postgres"
+      private_endpoints = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/virtualNetworks/v/subnets/pe"
+    }
+    private_dns_zone_ids = { postgres = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/g/providers/Microsoft.Network/privateDnsZones/p.postgres.database.azure.com" }
+  }
+  assert {
+    condition     = local.ingress_private_ip == "10.20.1.4"
+    error_message = "The first address that Azure doesn't reserve is accepted."
+  }
+}
+
 run "private_ip_needs_private_mode" {
   command = plan
   plan_options {
