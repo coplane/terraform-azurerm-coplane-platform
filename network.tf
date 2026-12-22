@@ -7,7 +7,7 @@ locals {
 
   # Customer subnets by name, parsed from their resource IDs.
   customer_subnets = local.created_network ? {} : {
-    for key in ["nodes", "postgres", "ingress", "private_endpoints"] : key => {
+    for key in concat(["nodes", "postgres", "private_endpoints"], local.use_agc ? ["ingress"] : []) : key => {
       subscription   = split("/", var.network[key])[2]
       resource_group = split("/", var.network[key])[4]
       vnet           = split("/", var.network[key])[8]
@@ -18,7 +18,7 @@ locals {
   subnet_ids = local.created_network ? {
     nodes             = azurerm_subnet.nodes[0].id
     postgres          = azurerm_subnet.postgres[0].id
-    ingress           = azurerm_subnet.ingress[0].id
+    ingress           = one(azurerm_subnet.ingress[*].id)
     private_endpoints = null
     } : {
     nodes             = var.network.nodes
@@ -28,8 +28,9 @@ locals {
   }
 
   vnet_cidr            = local.created_network ? var.vnet_cidr : one(data.azurerm_virtual_network.customer[0].address_space)
+  nodes_subnet_cidr    = local.created_network ? one(azurerm_subnet.nodes[0].address_prefixes) : one(data.azurerm_subnet.customer["nodes"].address_prefixes)
   postgres_subnet_cidr = local.created_network ? one(azurerm_subnet.postgres[0].address_prefixes) : one(data.azurerm_subnet.customer["postgres"].address_prefixes)
-  ingress_subnet_cidr  = local.created_network ? one(azurerm_subnet.ingress[0].address_prefixes) : one(data.azurerm_subnet.customer["ingress"].address_prefixes)
+  ingress_subnet_cidr  = !local.use_agc ? null : local.created_network ? one(azurerm_subnet.ingress[0].address_prefixes) : one(data.azurerm_subnet.customer["ingress"].address_prefixes)
   postgres_dns_zone_id = local.created_network ? azurerm_private_dns_zone.postgres[0].id : var.private_dns_zone_ids.postgres
 
   # Registries and the model account get private endpoints, and no public access, only in
@@ -118,7 +119,7 @@ resource "azurerm_subnet" "postgres" {
 }
 
 resource "azurerm_subnet" "ingress" {
-  count = local.created_network ? 1 : 0
+  count = local.use_agc && local.created_network ? 1 : 0
 
   name                 = "ingress"
   resource_group_name  = local.resource_groups.network.name

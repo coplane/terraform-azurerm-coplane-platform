@@ -7,6 +7,10 @@ terraform {
   required_version = ">= 1.9"
 
   required_providers {
+    azapi = {
+      source  = "Azure/azapi"
+      version = "~> 2.0"
+    }
     azurerm = {
       source  = "hashicorp/azurerm"
       version = "= 4.81.0"
@@ -19,6 +23,10 @@ terraform {
 
   # The customer's own state backend.
   backend "azurerm" {}
+}
+
+provider "azapi" {
+  subscription_id = "00000000-0000-0000-0000-000000000000"
 }
 
 provider "azurerm" {
@@ -44,8 +52,9 @@ module "platform" {
   apps_domain        = "apps.qa.acme.example"
   kubernetes_version = "1.36"
 
-  onboarding = "terraform"
-  location   = "eastus2"
+  ingress_mode = "aks_private"
+  onboarding   = "terraform"
+  location     = "eastus2"
 
   # The customer's restricted Contributor (README.md, Onboarding in Terraform).
   contributor_role_definition_id = "/subscriptions/00000000-0000-0000-0000-000000000000/providers/Microsoft.Authorization/roleDefinitions/22222222-2222-2222-2222-222222222222"
@@ -53,7 +62,6 @@ module "platform" {
   network = {
     nodes             = "${local.spoke}/virtualNetworks/spoke/subnets/aks-nodes"
     postgres          = "${local.spoke}/virtualNetworks/spoke/subnets/postgres"
-    ingress           = "${local.spoke}/virtualNetworks/spoke/subnets/agc"
     private_endpoints = "${local.spoke}/virtualNetworks/spoke/subnets/private-endpoints"
     route_table_id    = "${local.spoke}/routeTables/spoke-to-firewall"
   }

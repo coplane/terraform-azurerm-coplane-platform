@@ -55,12 +55,40 @@ variable "tags" {
 
 # ─── Network ─────────────────────────────────────────────────────────────────
 
+variable "ingress_mode" {
+  description = "Ingress for a new cluster: agc_public uses Application Gateway for Containers with WAF. aks_private uses AKS application routing with an internal load balancer."
+  type        = string
+  default     = "agc_public"
+  nullable    = false
+
+  validation {
+    condition     = contains(["agc_public", "aks_private"], var.ingress_mode)
+    error_message = "Choose agc_public or aks_private. Private AGC is not supported."
+  }
+}
+
+variable "ingress_private_ip" {
+  description = "Fixed private address of the internal load balancer, in the node subnet, for the customer's DNS to point at. Only with ingress_mode = aks_private. Default: the subnet's last usable address"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ingress_private_ip == null || can(cidrhost("${var.ingress_private_ip}/32", 0))
+    error_message = "ingress_private_ip is an IPv4 address, such as 10.20.3.254."
+  }
+
+  validation {
+    condition     = var.ingress_private_ip == null || var.ingress_mode == "aks_private"
+    error_message = "ingress_private_ip needs ingress_mode = aks_private."
+  }
+}
+
 variable "network" {
-  description = "The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Postgres and ingress must already be delegated (to Microsoft.DBforPostgreSQL/flexibleServers and Microsoft.ServiceNetworking/trafficControllers), and ingress must be at least a /24. Private endpoints for the registries and the model account go in private_endpoints, and route_table_id is the node subnet's, which the cluster's identity can read"
+  description = "The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Delegate Postgres to Microsoft.DBforPostgreSQL/flexibleServers. Only agc_public requires an ingress subnet of at least /24 delegated to Microsoft.ServiceNetworking/trafficControllers. Private endpoints for the registries and the model account go in private_endpoints, and route_table_id is the node subnet's, which the cluster's identity can read"
   type = object({
     nodes             = string
     postgres          = string
-    ingress           = string
+    ingress           = optional(string)
     private_endpoints = string
     route_table_id    = optional(string)
   })
@@ -68,10 +96,15 @@ variable "network" {
 
   validation {
     condition = var.network == null || alltrue([
-      for id in [var.network.nodes, var.network.postgres, var.network.ingress, var.network.private_endpoints] :
+      for id in concat([var.network.nodes, var.network.postgres, var.network.private_endpoints], var.network.ingress == null ? [] : [var.network.ingress]) :
       can(regex("(?i)^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.Network/virtualNetworks/[^/]+/subnets/[^/]+$", id))
     ])
     error_message = "Each subnet is a resource ID: /subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.Network/virtualNetworks/<vnet>/subnets/<subnet>."
+  }
+
+  validation {
+    condition     = var.network == null || var.ingress_mode != "agc_public" || try(var.network.ingress, null) != null
+    error_message = "agc_public requires network.ingress in a customer network."
   }
 
   validation {

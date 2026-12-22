@@ -54,6 +54,14 @@ locals {
       cluster-nodes-subnet = {
         identity = "cluster", role = local.contributor_role, scope = local.subnet_ids.nodes
       }
+      app-push = {
+        identity = "app-push", role = local.role_ids.acr_push, scope = azurerm_container_registry.apps.id
+      }
+      bundle-push = {
+        identity = "bundle-push", role = local.role_ids.acr_push, scope = azurerm_container_registry.platform.id
+      }
+    },
+    local.use_agc ? {
       alb-configuration = {
         identity = "alb", role = local.role_ids.alb_configuration_manager, scope = local.resource_groups.platform.id
       }
@@ -65,13 +73,7 @@ locals {
       alb-reader = {
         identity = "alb", role = local.role_ids.reader, scope = local.resource_groups.platform.id
       }
-      app-push = {
-        identity = "app-push", role = local.role_ids.acr_push, scope = azurerm_container_registry.apps.id
-      }
-      bundle-push = {
-        identity = "bundle-push", role = local.role_ids.acr_push, scope = azurerm_container_registry.platform.id
-      }
-    },
+    } : {},
     local.created_network ? {} : {
       aso-private-endpoint-subnet = {
         identity = "aso", role = local.contributor_role, scope = local.subnet_ids.private_endpoints

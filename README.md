@@ -22,7 +22,7 @@ network (see [Landing zone](#landing-zone)). This module finds the onboarding re
 | `<prefix>-cluster` | The AKS cluster's control plane identity |
 | `<prefix>-alb`, `<prefix>-cert-manager`, `<prefix>-aso` | The ALB controller, cert-manager and ASO, each federated here with its service account |
 
-The module creates:
+With the default public ingress, the module creates:
 
 - A VNet with subnets for nodes, app databases (delegated to Flexible Server) and ingress
   (delegated to Application Gateway for Containers), and the private DNS zone app databases
@@ -44,7 +44,7 @@ The module creates:
   (GitHub's ID-based subjects, `repo:<owner>@<owner id>/<repo>@<repo id>:environment:<env>`).
 - An Azure OpenAI account and model deployment (optional).
 - A Log Analytics workspace with the control plane's full audit, reads included (`kube-audit`), and
-  sign-in (`guard`) logs and the ingress's access and WAF logs.
+  sign-in (`guard`) logs and the ingress's access logs, plus its WAF logs in public mode.
 
 It never manages anything that holds customer data, or the resource group that does, so no
 Terraform change can destroy app data.
@@ -87,19 +87,33 @@ terraform init \
 Tested on 18 November 2026 against a fresh onboarding deployment: init, applies, blob
 lease locking and versions all worked with Entra sign-in, and account-key access was refused.
 
+## Application ingress
+
+The default `ingress_mode = "agc_public"` keeps Application Gateway for Containers, its WAF and the public wildcard record.
+
+For a new private cluster, set `ingress_mode = "aks_private"`. The module enables [managed Gateway API and application routing](https://learn.microsoft.com/en-us/azure/aks/app-routing-gateway-api) through AzAPI. Configure the AzAPI provider for the same tenant and subscription as AzureRM. The platform bundle requests an internal load balancer on the node subnet. This mode omits the AGC resources and Azure WAF. With `onboarding = "terraform"` it also omits the ALB controller's identity and grants. The onboarding template still creates them, and nothing uses them.
+
+Use the `cluster-settings-aks-private` component in coplane/platform with the `ingressMode`, `ingressPrivateIP` and `podCIDR` outputs from `platform_settings`. The gateway keeps the address in `ingressPrivateIP` when its Service is recreated. The customer manages the internal wildcard record and points it at that address. By default the address is the last usable one in the node subnet. Set `ingress_private_ip` to choose another free address in that subnet, and keep it out of use by anything else. Azure reserves the subnet's first four addresses and its last one.
+
+The gateway's access logs go to the `ContainerLogV2` table of the module's Log Analytics workspace for `log_retention_days`. The Azure Monitor agent sends them. The `cluster-settings-aks-private` component configures the agent to skip application pods and the platform's other namespaces, so their logs stay on the node. The data collection rule also drops every namespace except `platform-ingress` before storage. A customer's firewall must allow the [agent's endpoints](https://learn.microsoft.com/en-us/azure/azure-monitor/containers/kubernetes-monitoring-firewall).
+
+The optional public DNS zone supports certificate issuance. Private mode creates no public wildcard record. If the customer manages DNS, arrange certificate issuance before the HTTPS test.
+
+For existing clusters, apply the upgrade with the original mode first. Terraform records that mode and rejects later switches. A plan with `-target` can skip that check, so do not change `ingress_mode` with `-target`. A migration needs a separate gateway and a DNS cutover. Private AGC remains unavailable.
+
 ## Landing zone
 
 In a customer's landing zone the network team owns the VNet, its routes and its DNS. Set
-`network` to the customer's subnets and the module creates no VNet, subnets or DNS zones:
+`network` to the customer's subnets and the module creates no VNet, subnets or private DNS zones:
 
 | Subnet | For | The customer sets up |
 |---|---|---|
 | `nodes` | Cluster nodes (pods use overlay addresses) | A route table, with `outbound_type = "userDefinedRouting"` to send traffic through its firewall |
 | `postgres` | App databases | Delegation to `Microsoft.DBforPostgreSQL/flexibleServers` |
-| `ingress` | Application Gateway for Containers, at least a /24 | Delegation to `Microsoft.ServiceNetworking/trafficControllers` |
+| `ingress` (only `agc_public`) | Application Gateway for Containers, at least a /24 | Delegation to `Microsoft.ServiceNetworking/trafficControllers` |
 | `private_endpoints` | Private endpoints for the registries, the model account and app resources | Nothing |
 
-All four must be in the provider's subscription, and the VNet and each subnet must have a
+All supplied subnets must be in the provider's subscription, and the VNet and each subnet must have a
 single address range: the platform's network policy takes one range for each.
 `private_dns_zone_ids` names the customer's central private DNS zones. `postgres` is required. Private endpoints register in `registry`,
 `openai`, `blob` and `vault`; leave a zone out where the customer's Azure Policy registers
@@ -185,7 +199,9 @@ the seed use the caller's `az login`.
 | `appsResourceGroupID`, `platformResourceGroup` | The onboarding resource groups |
 | `vnetCIDR`, `ingressSubnetCIDR`, `postgresSubnetCIDR`, `postgresSubnetID` | The network |
 | `privateEndpointSubnetCIDR` | The private-endpoint subnet's range, which apps may reach over HTTPS; empty in a network the module creates |
-| `ingressID`, `ingressFrontend`, `wafPolicyID` | Application Gateway for Containers and its WAF policy |
+| `ingressMode` | Cluster ingress mode |
+| `ingressPrivateIP`, `podCIDR` (private only) | The internal load balancer's address and the proxy pod range |
+| `ingressID`, `ingressFrontend`, `wafPolicyID` (public only) | Application Gateway for Containers and its WAF policy |
 | `certificatesClientID` | cert-manager's identity |
 | `postgresDNSZoneID` | The private DNS zone app databases register in |
 | `privateEndpointSubnetID` | The subnet app private endpoints go in |
@@ -374,6 +390,7 @@ registries, but app pods, the kubelet and Argo CD can still only pull.
 | Name | Version |
 |------|---------|
 | <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.9 |
+| <a name="requirement_azapi"></a> [azapi](#requirement\_azapi) | ~> 2.0 |
 | <a name="requirement_azurerm"></a> [azurerm](#requirement\_azurerm) | ~> 4.81 |
 | <a name="requirement_random"></a> [random](#requirement\_random) | >= 3.1 |
 
@@ -381,6 +398,7 @@ registries, but app pods, the kubelet and Argo CD can still only pull.
 
 | Name | Version |
 |------|---------|
+| <a name="provider_azapi"></a> [azapi](#provider\_azapi) | ~> 2.0 |
 | <a name="provider_azurerm"></a> [azurerm](#provider\_azurerm) | ~> 4.81 |
 | <a name="provider_random"></a> [random](#provider\_random) | >= 3.1 |
 | <a name="provider_terraform"></a> [terraform](#provider\_terraform) | n/a |
@@ -401,12 +419,14 @@ registries, but app pods, the kubelet and Argo CD can still only pull.
 | <a name="input_cluster_admin_principal_ids"></a> [cluster\_admin\_principal\_ids](#input\_cluster\_admin\_principal\_ids) | Entra object IDs (users, groups or service principals) with cluster admin in Kubernetes | `list(string)` | `[]` | no |
 | <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO and the cluster get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor | `string` | `null` | no |
 | <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
+| <a name="input_ingress_mode"></a> [ingress\_mode](#input\_ingress\_mode) | Ingress for a new cluster: agc\_public uses Application Gateway for Containers with WAF. aks\_private uses AKS application routing with an internal load balancer. | `string` | `"agc_public"` | no |
+| <a name="input_ingress_private_ip"></a> [ingress\_private\_ip](#input\_ingress\_private\_ip) | Fixed private address of the internal load balancer, in the node subnet, for the customer's DNS to point at. Only with ingress\_mode = aks\_private. Default: the subnet's last usable address | `string` | `null` | no |
 | <a name="input_location"></a> [location](#input\_location) | Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups' | `string` | `null` | no |
 | <a name="input_log_retention_days"></a> [log\_retention\_days](#input\_log\_retention\_days) | How long control plane audit, sign-in, ingress and WAF logs are kept | `number` | `365` | no |
 | <a name="input_maintenance_window"></a> [maintenance\_window](#input\_maintenance\_window) | Weekly window in which AKS applies Kubernetes patches and node image updates. At least 4 hours | <pre>object({<br/>    day_of_week    = optional(string, "Sunday")<br/>    start_time     = optional(string, "02:00")<br/>    utc_offset     = optional(string, "+00:00")<br/>    duration_hours = optional(number, 4)<br/>  })</pre> | `{}` | no |
 | <a name="input_model"></a> [model](#input\_model) | The Azure OpenAI deployment apps call, or null for none. location defaults to the cluster's region | <pre>object({<br/>    location        = optional(string)<br/>    deployment_name = optional(string, "default")<br/>    name            = optional(string, "gpt-4.1-mini")<br/>    version         = optional(string, "2025-04-14")<br/>    sku             = optional(string, "GlobalStandard")<br/>    capacity        = optional(number, 10)<br/>  })</pre> | `{}` | no |
 | <a name="input_name_prefix"></a> [name\_prefix](#input\_name\_prefix) | The onboarding deployment's namePrefix: finds its resource groups (rg-<prefix>, -network, -apps) and identities, and prefixes everything created here. Also the AKS cluster's name | `string` | `"coplane"` | no |
-| <a name="input_network"></a> [network](#input\_network) | The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Postgres and ingress must already be delegated (to Microsoft.DBforPostgreSQL/flexibleServers and Microsoft.ServiceNetworking/trafficControllers), and ingress must be at least a /24. Private endpoints for the registries and the model account go in private\_endpoints, and route\_table\_id is the node subnet's, which the cluster's identity can read | <pre>object({<br/>    nodes             = string<br/>    postgres          = string<br/>    ingress           = string<br/>    private_endpoints = string<br/>    route_table_id    = optional(string)<br/>  })</pre> | `null` | no |
+| <a name="input_network"></a> [network](#input\_network) | The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Delegate Postgres to Microsoft.DBforPostgreSQL/flexibleServers. Only agc\_public requires an ingress subnet of at least /24 delegated to Microsoft.ServiceNetworking/trafficControllers. Private endpoints for the registries and the model account go in private\_endpoints, and route\_table\_id is the node subnet's, which the cluster's identity can read | <pre>object({<br/>    nodes             = string<br/>    postgres          = string<br/>    ingress           = optional(string)<br/>    private_endpoints = string<br/>    route_table_id    = optional(string)<br/>  })</pre> | `null` | no |
 | <a name="input_onboarding"></a> [onboarding](#input\_onboarding) | Who creates the resource groups, identities and role assignments: template, the customer's onboarding deployment (coplane/platform onboarding/azure), or terraform, this module, for a customer whose own engineers apply it (README.md, Onboarding in Terraform) | `string` | `"template"` | no |
 | <a name="input_outbound_type"></a> [outbound\_type](#input\_outbound\_type) | How nodes reach the internet: loadBalancer, or userDefinedRouting through the customer's firewall, which needs network and a route table on the node subnet | `string` | `"loadBalancer"` | no |
 | <a name="input_platform_repository"></a> [platform\_repository](#input\_platform\_repository) | Repository in the cluster's registry that Argo CD pulls coplane/platform's config from, as a Helm OCI repository | `string` | `"platform"` | no |

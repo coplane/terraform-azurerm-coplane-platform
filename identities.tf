@@ -10,28 +10,30 @@
 locals {
   # Key => name suffix. In a customer's own onboarding the push identities are its registry
   # sync jobs', which copy releases in from CoPlane's registry.
-  onboarded_identities = {
+  onboarded_identities = merge({
     cluster      = "cluster"
-    alb          = "alb"
     cert-manager = "cert-manager"
     aso          = "aso"
     app-push     = local.onboarded_in_terraform ? "sync-apps" : "app-push"
     bundle-push  = local.onboarded_in_terraform ? "sync-platform" : "bundle-push"
-  }
+    }, local.use_agc ? {
+    alb = "alb"
+  } : {})
 
   identities = {
     for key, identity in merge(data.azurerm_user_assigned_identity.onboarded, azurerm_user_assigned_identity.onboarded) :
     key => { id = identity.id, client_id = identity.client_id, principal_id = identity.principal_id }
   }
 
-  controllers = {
-    alb          = { namespace = "azure-alb-system", service_account = "alb-controller-sa" }
+  controllers = merge({
     cert-manager = { namespace = "cert-manager", service_account = "cert-manager" }
     aso          = { namespace = "azureserviceoperator-system", service_account = "azureserviceoperator-default" }
     argocd       = { namespace = "argocd", service_account = "argocd-repo-server" }
     # Image Updater reads the registry as Argo CD's identity (AcrPull).
     image-updater = { namespace = "argocd", service_account = "argocd-image-updater-controller" }
-  }
+    }, local.use_agc ? {
+    alb = { namespace = "azure-alb-system", service_account = "alb-controller-sa" }
+  } : {})
 
   # Exact subjects, one per app repo and environment, so only those CI jobs can push.
   push_credentials = merge(

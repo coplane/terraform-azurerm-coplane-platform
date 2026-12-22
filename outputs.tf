@@ -24,7 +24,7 @@ output "get_credentials" {
 output "bootstrap" {
   value = {
     argocdClientID     = azurerm_user_assigned_identity.argocd.client_id
-    ingressClientID    = local.identities["alb"].client_id
+    ingressClientID    = local.use_agc ? local.identities["alb"].client_id : null
     operatorClientID   = local.identities["aso"].client_id
     appRegistry        = azurerm_container_registry.apps.login_server
     platformRegistry   = azurerm_container_registry.platform.login_server
@@ -57,13 +57,8 @@ output "platform_settings" {
       appsResourceGroupID   = local.resource_groups.apps.id
       platformResourceGroup = local.resource_groups.platform.name
       vnetCIDR              = local.vnet_cidr
-      ingressSubnetCIDR     = local.ingress_subnet_cidr
-      ingressID             = azurerm_application_load_balancer.this.id
-      ingressFrontend       = azurerm_application_load_balancer_frontend.apps.name
-      wafPolicyID           = azurerm_web_application_firewall_policy.apps.id
       certificatesClientID  = local.identities["cert-manager"].client_id
       operatorClientID      = local.identities["aso"].client_id
-      ingressClientID       = local.identities["alb"].client_id
       imageUpdaterClientID  = azurerm_user_assigned_identity.argocd.client_id
       delivery              = "pull"
       clusterName           = azurerm_kubernetes_cluster.this.name
@@ -79,7 +74,20 @@ output "platform_settings" {
       modelEndpoint             = try(azurerm_cognitive_account.model[0].endpoint, "")
       modelDeployment           = try(azurerm_cognitive_deployment.model[0].name, "")
       modelAccountID            = try(azurerm_cognitive_account.model[0].id, "")
-  }, local.landing_zone_settings)
+      ingressMode               = var.ingress_mode
+    },
+    local.landing_zone_settings,
+    local.use_agc ? {
+      ingressSubnetCIDR = local.ingress_subnet_cidr
+      ingressID         = azurerm_application_load_balancer.this[0].id
+      ingressFrontend   = azurerm_application_load_balancer_frontend.apps[0].name
+      wafPolicyID       = azurerm_web_application_firewall_policy.apps[0].id
+      ingressClientID   = local.identities["alb"].client_id
+      } : {
+      ingressPrivateIP = local.ingress_private_ip
+      podCIDR          = var.pod_cidr
+    },
+  )
 }
 
 locals {

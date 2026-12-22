@@ -20,7 +20,7 @@ locals {
     "azure.workloadIdentity.enabled"                                                              = "true"
     "azure.workloadIdentity.clientId"                                                             = azurerm_user_assigned_identity.argocd.client_id
     "configs.cm.resource\\.customizations\\.health\\.platform\\.coplane\\.com_PlanarAppResources" = file("${path.module}/argocd/health-PlanarAppResources.lua")
-    "configs.cm.resource\\.customizations\\.health\\.gateway\\.networking\\.k8s\\.io_HTTPRoute"   = file("${path.module}/argocd/health-HTTPRoute.lua")
+    "configs.cm.resource\\.customizations\\.health\\.gateway\\.networking\\.k8s\\.io_HTTPRoute"   = templatefile("${path.module}/argocd/health-HTTPRoute.lua.tftpl", { require_programmed = local.use_agc })
   }
 
   repository = "${azurerm_container_registry.platform.login_server}/${var.platform_repository}"
@@ -90,7 +90,7 @@ resource "azurerm_kubernetes_cluster_extension" "argocd" {
   configuration_settings = local.argocd_settings
 
   # AKS refuses an extension install while a node pool is still being created.
-  depends_on = [azurerm_kubernetes_cluster_node_pool.apps]
+  depends_on = [azurerm_kubernetes_cluster_node_pool.apps, azapi_update_resource.application_routing]
 }
 
 # The caller needs Azure Kubernetes Service RBAC Cluster Admin on the cluster: CoPlane's
