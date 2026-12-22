@@ -67,6 +67,7 @@ resource "azurerm_kubernetes_cluster" "this" {
   # Platform controllers and tenant apps run on the apps pool.
   default_node_pool {
     name                         = "system"
+    orchestrator_version         = var.kubernetes_version
     vm_size                      = var.system_node_pool.vm_size
     auto_scaling_enabled         = true
     min_count                    = var.system_node_pool.min_count
@@ -115,6 +116,7 @@ resource "azurerm_kubernetes_cluster" "this" {
 resource "azurerm_kubernetes_cluster_node_pool" "apps" {
   name                  = "apps"
   kubernetes_cluster_id = azurerm_kubernetes_cluster.this.id
+  orchestrator_version  = var.kubernetes_version
   mode                  = "User"
   vm_size               = var.app_node_pool.vm_size
   auto_scaling_enabled  = true

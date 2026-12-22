@@ -106,6 +106,18 @@ jobs:
       - name: Test sync/sync.sh against local registries
         run: tests/sync.sh
 
+  run-command:
+    name: Run command script
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Test run-command/apply.sh against a fake Azure CLI
+        run: tests/run-command.sh
+
   tflint:
     name: TFLint
     runs-on: ubuntu-latest
