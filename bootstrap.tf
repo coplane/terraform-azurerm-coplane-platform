@@ -116,20 +116,5 @@ locals {
     CLUSTER        = azurerm_kubernetes_cluster.this.name
   }
 
-  # Applies $MANIFEST with kubectl through AKS run command.
-  apply_command = <<-EOT
-    set -euo pipefail
-    # CI signs the CLI in here, just before it's needed: its sign-in from GitHub's token
-    # can't be refreshed, and this runs late in a cluster's first apply. An engineer is
-    # already signed in with az login.
-    if [ -n "$${AZURE_CLI_LOGIN:-}" ]; then "$AZURE_CLI_LOGIN"; fi
-    dir=$(mktemp -d)
-    trap 'rm -rf "$dir"' EXIT
-    printf '%s' "$MANIFEST" > "$dir/manifest.yaml"
-    cd "$dir"
-    result=$(az aks command invoke --subscription "$SUBSCRIPTION" -g "$RESOURCE_GROUP" -n "$CLUSTER" \
-      --command "kubectl apply -f manifest.yaml" --file manifest.yaml -o json)
-    jq -r .logs <<<"$result"
-    [ "$(jq -r .exitCode <<<"$result")" = 0 ]
-  EOT
+  apply_command = file("${path.module}/run-command/apply.sh")
 }

@@ -188,7 +188,7 @@ variable "outbound_type" {
 # ─── Cluster ─────────────────────────────────────────────────────────────────
 
 variable "kubernetes_version" {
-  description = "Kubernetes minor version, e.g. 1.36. Patches are applied automatically in the maintenance window"
+  description = "Kubernetes minor version of the control plane and nodes, e.g. 1.36. Raising it upgrades both. Patches are applied automatically in the maintenance window"
   type        = string
 
   validation {

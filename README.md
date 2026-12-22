@@ -87,6 +87,23 @@ terraform init \
 Tested on 18 November 2026 against a fresh onboarding deployment: init, applies, blob
 lease locking and versions all worked with Entra sign-in, and account-key access was refused.
 
+### Kubernetes upgrades
+
+Raise `kubernetes_version` by one minor version and apply. Terraform upgrades the control
+plane, then the system pool, then the apps pool. Control planes can't be downgraded, so
+upgrade a test cluster first. AKS replaces nodes one at a time and adds a spare to each pool
+while it does, so allow about 10 minutes per node. An app that runs a single copy is
+unavailable while its pod moves.
+
+### vCPU quota
+
+The subscription needs quota in the cluster's region for every node at `max_count`, plus one
+spare node for upgrades. Quota is counted per VM family and for the region as a whole. The
+defaults use 4-vCPU `Standard_D4ds_v6` nodes, up to 3 in the system pool and 6 in the apps
+pool, so they need 40 vCPUs of the Ddsv6 family. With less, the cluster runs until it has to
+add a node. Pods then stay pending, upgrades fail, and Terraform's own commands in the
+cluster can't start.
+
 ## Application ingress
 
 The default `ingress_mode = "agc_public"` keeps Application Gateway for Containers, its WAF and the public wildcard record.
@@ -330,6 +347,10 @@ seeded Application retries. Argo CD and the five controllers need more than one 
 besides the system pool: on a single small app node, run command's own pod couldn't be
 scheduled.
 
+If a command can't start, the apply fails with the reason AKS gives, such as `Unschedulable`
+with `Insufficient cpu`. AKS can still run the command later, once there's room. Applying
+again is safe.
+
 `az aks command invoke` remains the break-glass path into a private cluster. Its pod runs on
 the app nodes and as the caller.
 
@@ -408,7 +429,7 @@ registries, but app pods, the kubelet and Argo CD can still only pull.
 | Name | Description | Type | Default | Required |
 |------|-------------|------|---------|:--------:|
 | <a name="input_apps_domain"></a> [apps\_domain](#input\_apps\_domain) | Apps are served at <app>-<customer>[-<env>].<apps\_domain> | `string` | n/a | yes |
-| <a name="input_kubernetes_version"></a> [kubernetes\_version](#input\_kubernetes\_version) | Kubernetes minor version, e.g. 1.36. Patches are applied automatically in the maintenance window | `string` | n/a | yes |
+| <a name="input_kubernetes_version"></a> [kubernetes\_version](#input\_kubernetes\_version) | Kubernetes minor version of the control plane and nodes, e.g. 1.36. Raising it upgrades both. Patches are applied automatically in the maintenance window | `string` | n/a | yes |
 | <a name="input_name"></a> [name](#input\_name) | The cluster's name in coplane/platform (clusters/<name>), e.g. acme | `string` | n/a | yes |
 | <a name="input_api_authorized_ip_ranges"></a> [api\_authorized\_ip\_ranges](#input\_api\_authorized\_ip\_ranges) | CIDRs that may reach a public Kubernetes API. Ignored for a private cluster | `list(string)` | `[]` | no |
 | <a name="input_app_node_pool"></a> [app\_node\_pool](#input\_app\_node\_pool) | Nodes for platform controllers and apps | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 6)<br/>  })</pre> | `{}` | no |
