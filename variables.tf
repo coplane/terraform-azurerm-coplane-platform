@@ -330,6 +330,17 @@ variable "database" {
   default = {}
 }
 
+variable "vault_retention_days" {
+  description = "How many days Azure keeps a deleted app Key Vault or secret. Azure fixes it when a vault is created, so set it before the first app is deployed"
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.vault_retention_days >= 7 && var.vault_retention_days <= 90 && floor(var.vault_retention_days) == var.vault_retention_days
+    error_message = "A whole number of days from 7 to 90."
+  }
+}
+
 variable "model" {
   description = "The Azure OpenAI deployment apps call, or null for none. location defaults to the cluster's region"
   type = object({

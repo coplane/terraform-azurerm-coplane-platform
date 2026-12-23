@@ -71,6 +71,7 @@ output "platform_settings" {
       dbTier                    = var.database.tier
       dbZone                    = var.database.zone
       dbBackupRetentionDays     = tostring(var.database.backup_retention_days)
+      vaultRetentionDays        = tostring(var.vault_retention_days)
       modelEndpoint             = try(azurerm_cognitive_account.model[0].endpoint, "")
       modelDeployment           = try(azurerm_cognitive_deployment.model[0].name, "")
       modelAccountID            = try(azurerm_cognitive_account.model[0].id, "")

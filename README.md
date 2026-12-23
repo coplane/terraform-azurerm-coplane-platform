@@ -224,6 +224,7 @@ the seed use the caller's `az login`.
 | `privateEndpointSubnetID` | The subnet app private endpoints go in |
 | `blobDNSZoneID`, `vaultDNSZoneID` | The customer's zones that app storage and vault endpoints register in; empty where Azure Policy registers them |
 | `dbSku`, `dbTier`, `dbZone`, `dbBackupRetentionDays` | `var.database`, passed through |
+| `vaultRetentionDays` | `var.vault_retention_days`, passed through |
 | `modelEndpoint`, `modelDeployment`, `modelAccountID` | The OpenAI account's endpoint, deployment and resource ID; empty without a model. The platform's app definition grants each app Cognitive Services OpenAI User on `modelAccountID` |
 
 With `release_sync`, `platform_settings` has no `appPushClientID` or `bundlePushClientID`. Those
@@ -460,6 +461,7 @@ registries, but app pods, the kubelet and Argo CD can still only pull.
 | <a name="input_sku_tier"></a> [sku\_tier](#input\_sku\_tier) | AKS pricing tier. Standard has the uptime SLA; Free is for sandboxes | `string` | `"Standard"` | no |
 | <a name="input_system_node_pool"></a> [system\_node\_pool](#input\_system\_node\_pool) | Nodes for AKS's own system pods only | <pre>object({<br/>    vm_size   = optional(string, "Standard_D4ds_v6")<br/>    min_count = optional(number, 2)<br/>    max_count = optional(number, 3)<br/>  })</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Extra tags on every resource, e.g. ones the customer's policies require | `map(string)` | `{}` | no |
+| <a name="input_vault_retention_days"></a> [vault\_retention\_days](#input\_vault\_retention\_days) | How many days Azure keeps a deleted app Key Vault or secret. Azure fixes it when a vault is created, so set it before the first app is deployed | `number` | `30` | no |
 | <a name="input_vnet_cidr"></a> [vnet\_cidr](#input\_vnet\_cidr) | The cluster's VNet when the module creates it (no network), at least a /20: nodes take the first /22, then Postgres the 9th /24 and ingress the 10th | `string` | `"10.0.0.0/16"` | no |
 | <a name="input_waf_mode"></a> [waf\_mode](#input\_waf\_mode) | Prevention blocks what the rules match; Detection only logs it | `string` | `"Prevention"` | no |
 | <a name="input_zones"></a> [zones](#input\_zones) | Availability zones for nodes. Empty for regions or subscriptions without zones | `list(string)` | <pre>[<br/>  "1",<br/>  "2",<br/>  "3"<br/>]</pre> | no |
