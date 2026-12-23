@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.3.0](https://github.com/coplane/terraform-azurerm-coplane-platform/compare/v0.2.0...v0.3.0) (2026-12-23)
+
+
+### Features
+
+* set how long deleted key vaults are kept ([#11](https://github.com/coplane/terraform-azurerm-coplane-platform/issues/11)) ([9c43412](https://github.com/coplane/terraform-azurerm-coplane-platform/commit/9c434121ff20399947fad4b00c935f9be65b3370))
+* upgrade nodes with the control plane and show why a cluster command failed ([#10](https://github.com/coplane/terraform-azurerm-coplane-platform/issues/10)) ([77af1a3](https://github.com/coplane/terraform-azurerm-coplane-platform/commit/77af1a3fb4c441cdd96cee0a2150873942bdaaec))
+
 ## [0.2.0](https://github.com/coplane/terraform-azurerm-coplane-platform/compare/v0.1.0...v0.2.0) (2026-12-22)
 
 
