@@ -83,6 +83,30 @@ variable "ingress_private_ip" {
   }
 }
 
+variable "ingress_certificate" {
+  description = "Serve the apps with a certificate the customer issues and renews in their own Key Vault, such as through its DigiCert integration, instead of one cert-manager requests. The certificate covers *.<apps_domain> and its private key is exportable. The vault uses Azure RBAC, and the cluster's network reaches it. The gateway's identity gets Key Vault Secrets User on this one certificate's secret. Needs ingress_mode = aks_private and onboarding = terraform"
+  type = object({
+    key_vault_id = string
+    name         = string
+  })
+  default = null
+
+  validation {
+    condition     = var.ingress_certificate == null || can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.KeyVault/vaults/[^/]+$", var.ingress_certificate.key_vault_id))
+    error_message = "ingress_certificate.key_vault_id is a Key Vault's resource ID."
+  }
+
+  validation {
+    condition     = var.ingress_certificate == null || can(regex("^[0-9A-Za-z-]{1,127}$", var.ingress_certificate.name))
+    error_message = "ingress_certificate.name is the certificate's name in the vault, without a version."
+  }
+
+  validation {
+    condition     = var.ingress_certificate == null || (var.ingress_mode == "aks_private" && var.onboarding == "terraform")
+    error_message = "ingress_certificate needs ingress_mode = aks_private and onboarding = terraform."
+  }
+}
+
 variable "network" {
   description = "The customer's own subnets, for a landing zone: the module then creates no VNet. Each subnet must be in the provider's subscription. Delegate Postgres to Microsoft.DBforPostgreSQL/flexibleServers. Only agc_public requires an ingress subnet of at least /24 delegated to Microsoft.ServiceNetworking/trafficControllers. Private endpoints for the registries and the model account go in private_endpoints, and route_table_id is the node subnet's, which the cluster's identity can read"
   type = object({
