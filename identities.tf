@@ -18,7 +18,9 @@ locals {
     bundle-push  = local.onboarded_in_terraform ? "sync-platform" : "bundle-push"
     }, local.use_agc ? {
     alb = "alb"
-  } : {})
+    } : {}, var.ingress_certificate == null ? {} : {
+    gateway = "gateway"
+  })
 
   identities = {
     for key, identity in merge(data.azurerm_user_assigned_identity.onboarded, azurerm_user_assigned_identity.onboarded) :
@@ -33,7 +35,9 @@ locals {
     image-updater = { namespace = "argocd", service_account = "argocd-image-updater-controller" }
     }, local.use_agc ? {
     alb = { namespace = "azure-alb-system", service_account = "alb-controller-sa" }
-  } : {})
+    } : {}, var.ingress_certificate == null ? {} : {
+    gateway = { namespace = "platform-ingress", service_account = "apps-gateway-certificate" }
+  })
 
   # Exact subjects, one per app repo and environment, so only those CI jobs can push.
   push_credentials = merge(

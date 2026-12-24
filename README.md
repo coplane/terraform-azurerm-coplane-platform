@@ -118,6 +118,24 @@ The optional public DNS zone supports certificate issuance. Private mode creates
 
 For existing clusters, apply the upgrade with the original mode first. Terraform records that mode and rejects later switches. A plan with `-target` can skip that check, so do not change `ingress_mode` with `-target`. A migration needs a separate gateway and a DNS cutover. Private AGC remains unavailable.
 
+### A certificate from the customer's Key Vault
+
+By default, cert-manager requests the certificate for `*.<apps_domain>` from Let's Encrypt. With `aks_private`, the customer can issue and renew the certificate in their own Key Vault instead, for example through the vault's DigiCert integration:
+
+```hcl
+ingress_certificate = {
+  key_vault_id = "/subscriptions/<id>/resourceGroups/<group>/providers/Microsoft.KeyVault/vaults/<vault>"
+  name         = "apps-wildcard"
+}
+```
+
+The module turns on the Key Vault add-on with rotation and the application routing operator. NGINX stays off. The gateway follows new versions of the certificate, so a renewal needs no apply.
+
+- The certificate covers `*.<apps_domain>` and has an exportable private key.
+- The vault uses Azure role-based access control. If the vault has no public access, the cluster's network must resolve and reach its private endpoint.
+- The engineer who applies the module needs permission to grant Key Vault Secrets User on the certificate's secret. The gateway's identity gets no other access to the vault.
+- Set `apps_dns_zone_enabled = false`. cert-manager has no domain to validate.
+
 ## Landing zone
 
 In a customer's landing zone the network team owns the VNet, its routes and its DNS. Set
@@ -175,6 +193,7 @@ another subscription stay stable across applies.
 | ALB controller (`<prefix>-alb`) | AppGw for Containers Configuration Manager, Reader | `rg-<prefix>` |
 | ALB controller | Reader | The ingress subnet |
 | cert-manager (`<prefix>-cert-manager`) | DNS Zone Contributor | The public app zone, if created |
+| Gateway certificate (`<prefix>-gateway`), only with `ingress_certificate` | Key Vault Secrets User | The one certificate's secret in the customer's vault |
 | App sync (`<prefix>-sync-apps`) | AcrPush | The app registry |
 | Platform sync (`<prefix>-sync-platform`) | AcrPush | The platform registry |
 
@@ -220,6 +239,7 @@ the seed use the caller's `az login`.
 | `ingressPrivateIP`, `podCIDR` (private only) | The internal load balancer's address and the proxy pod range |
 | `ingressID`, `ingressFrontend`, `wafPolicyID` (public only) | Application Gateway for Containers and its WAF policy |
 | `certificatesClientID` | cert-manager's identity |
+| `ingressCertificateURI`, `ingressCertificateClientID` (only with `ingress_certificate`) | The customer's certificate, without a version, and the identity that reads it |
 | `postgresDNSZoneID` | The private DNS zone app databases register in |
 | `privateEndpointSubnetID` | The subnet app private endpoints go in |
 | `blobDNSZoneID`, `vaultDNSZoneID` | The customer's zones that app storage and vault endpoints register in; empty where Azure Policy registers them |
@@ -441,6 +461,7 @@ registries, but app pods, the kubelet and Argo CD can still only pull.
 | <a name="input_cluster_admin_principal_ids"></a> [cluster\_admin\_principal\_ids](#input\_cluster\_admin\_principal\_ids) | Entra object IDs (users, groups or service principals) with cluster admin in Kubernetes | `list(string)` | `[]` | no |
 | <a name="input_contributor_role_definition_id"></a> [contributor\_role\_definition\_id](#input\_contributor\_role\_definition\_id) | Resource ID of the role ASO and the cluster get on the apps resource group and subnets, with onboarding = terraform. Default: a role the module creates, Contributor without writes to networks, network security groups, route tables or role assignments. A customer can pass its own restricted Contributor | `string` | `null` | no |
 | <a name="input_database"></a> [database](#input\_database) | Size, zone and backup window of app databases, which the platform creates in the cluster | <pre>object({<br/>    sku                   = optional(string, "Standard_D2ds_v5")<br/>    tier                  = optional(string, "GeneralPurpose")<br/>    zone                  = optional(string, "1")<br/>    backup_retention_days = optional(number, 7)<br/>  })</pre> | `{}` | no |
+| <a name="input_ingress_certificate"></a> [ingress\_certificate](#input\_ingress\_certificate) | Serve the apps with a certificate the customer issues and renews in their own Key Vault, such as through its DigiCert integration, instead of one cert-manager requests. The certificate covers *.<apps\_domain> and its private key is exportable. The vault uses Azure RBAC, and the cluster's network reaches it. The gateway's identity gets Key Vault Secrets User on this one certificate's secret. Needs ingress\_mode = aks\_private and onboarding = terraform | <pre>object({<br/>    key_vault_id = string<br/>    name         = string<br/>  })</pre> | `null` | no |
 | <a name="input_ingress_mode"></a> [ingress\_mode](#input\_ingress\_mode) | Ingress for a new cluster: agc\_public uses Application Gateway for Containers with WAF. aks\_private uses AKS application routing with an internal load balancer. | `string` | `"agc_public"` | no |
 | <a name="input_ingress_private_ip"></a> [ingress\_private\_ip](#input\_ingress\_private\_ip) | Fixed private address of the internal load balancer, in the node subnet, for the customer's DNS to point at. Only with ingress\_mode = aks\_private. Default: the subnet's last usable address | `string` | `null` | no |
 | <a name="input_location"></a> [location](#input\_location) | Region of the resource groups this module creates. Only with onboarding = terraform; otherwise the region is the onboarding resource groups' | `string` | `null` | no |

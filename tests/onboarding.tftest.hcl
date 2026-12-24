@@ -572,3 +572,78 @@ run "private_ip_needs_private_mode" {
   }
   expect_failures = [var.ingress_private_ip]
 }
+
+run "customer_certificate" {
+  command = plan
+  plan_options {
+    target = [
+      azapi_update_resource.application_routing,
+      azurerm_federated_identity_credential.controller,
+      azurerm_role_assignment.onboarding,
+    ]
+  }
+  variables {
+    ingress_mode          = "aks_private"
+    onboarding            = "terraform"
+    location              = "eastus2"
+    apps_dns_zone_enabled = false
+    ingress_certificate = {
+      key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
+      name         = "apps-wildcard"
+    }
+  }
+  assert {
+    condition = (
+      azurerm_role_assignment.onboarding["gateway-certificate"].scope == "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates/secrets/apps-wildcard" &&
+      azurerm_role_assignment.onboarding["gateway-certificate"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000009/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6"
+    )
+    error_message = "The gateway reads this one certificate, not the rest of the customer's vault."
+  }
+  assert {
+    condition     = azurerm_federated_identity_credential.controller["gateway"].subject == "system:serviceaccount:platform-ingress:apps-gateway-certificate"
+    error_message = "Only the gateway's service account signs in as its identity."
+  }
+  assert {
+    condition = (
+      one(azurerm_kubernetes_cluster.this.web_app_routing).default_nginx_controller == "None" &&
+      one(azurerm_kubernetes_cluster.this.key_vault_secrets_provider).secret_rotation_enabled
+    )
+    error_message = "The operator and rotation are on, and NGINX is off."
+  }
+}
+
+run "no_customer_certificate_by_default" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing, azurerm_federated_identity_credential.controller]
+  }
+  variables {
+    ingress_mode = "aks_private"
+    onboarding   = "terraform"
+    location     = "eastus2"
+  }
+  assert {
+    condition = (
+      length(azurerm_kubernetes_cluster.this.web_app_routing) == 0 &&
+      length(azurerm_kubernetes_cluster.this.key_vault_secrets_provider) == 0 &&
+      !contains(keys(azurerm_federated_identity_credential.controller), "gateway")
+    )
+    error_message = "Without ingress_certificate, nothing changes on existing clusters."
+  }
+}
+
+run "customer_certificate_needs_private_mode" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    onboarding = "terraform"
+    location   = "eastus2"
+    ingress_certificate = {
+      key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
+      name         = "apps-wildcard"
+    }
+  }
+  expect_failures = [var.ingress_certificate]
+}

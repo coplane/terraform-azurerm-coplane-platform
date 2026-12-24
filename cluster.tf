@@ -105,6 +105,25 @@ resource "azurerm_kubernetes_cluster" "this" {
     }
   }
 
+  # Together these copy the gateway's certificate from the customer's vault, and again after
+  # each renewal. Application routing's own NGINX stays off.
+  dynamic "key_vault_secrets_provider" {
+    for_each = var.ingress_certificate == null ? [] : [1]
+
+    content {
+      secret_rotation_enabled = true
+    }
+  }
+
+  dynamic "web_app_routing" {
+    for_each = var.ingress_certificate == null ? [] : [1]
+
+    content {
+      dns_zone_ids             = []
+      default_nginx_controller = "None"
+    }
+  }
+
   lifecycle {
     ignore_changes = [default_node_pool[0].node_count]
   }

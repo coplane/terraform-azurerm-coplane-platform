@@ -88,6 +88,11 @@ output "platform_settings" {
       ingressPrivateIP = local.ingress_private_ip
       podCIDR          = var.pod_cidr
     },
+    var.ingress_certificate == null ? {} : {
+      # Without a version, so the gateway follows renewals.
+      ingressCertificateURI      = "https://${reverse(split("/", var.ingress_certificate.key_vault_id))[0]}.vault.azure.net/certificates/${var.ingress_certificate.name}"
+      ingressCertificateClientID = local.identities["gateway"].client_id
+    },
   )
 }
 
