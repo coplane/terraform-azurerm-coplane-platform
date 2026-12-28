@@ -84,7 +84,7 @@ variable "ingress_private_ip" {
 }
 
 variable "ingress_certificate" {
-  description = "Serve the apps with a certificate the customer issues and renews in their own Key Vault, such as through its DigiCert integration, instead of one cert-manager requests. The certificate covers *.<apps_domain> and its private key is exportable. The vault uses Azure RBAC, and the cluster's network reaches it. The gateway's identity gets Key Vault Secrets User on this one certificate's secret. Needs ingress_mode = aks_private and onboarding = terraform"
+  description = "Serve the apps with a certificate the customer issues and renews in their own Key Vault, such as through its DigiCert integration, instead of one cert-manager requests. The certificate covers *.<apps_domain> and its private key is exportable. The vault uses Azure RBAC, and the cluster's network reaches it. The gateway's identity gets Key Vault Secrets User on this one certificate's secret. Needs ingress_mode = aks_private, onboarding = terraform and apps_dns_zone_enabled = false"
   type = object({
     key_vault_id = string
     name         = string
@@ -104,6 +104,11 @@ variable "ingress_certificate" {
   validation {
     condition     = var.ingress_certificate == null || (var.ingress_mode == "aks_private" && var.onboarding == "terraform")
     error_message = "ingress_certificate needs ingress_mode = aks_private and onboarding = terraform."
+  }
+
+  validation {
+    condition     = var.ingress_certificate == null || !var.apps_dns_zone_enabled
+    error_message = "ingress_certificate needs apps_dns_zone_enabled = false. The public zone and cert-manager's access to it only serve Let's Encrypt."
   }
 }
 

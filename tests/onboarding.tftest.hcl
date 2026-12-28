@@ -578,6 +578,7 @@ run "customer_certificate" {
   plan_options {
     target = [
       azapi_update_resource.application_routing,
+      azurerm_dns_zone.apps,
       azurerm_federated_identity_credential.controller,
       azurerm_role_assignment.onboarding,
     ]
@@ -610,6 +611,10 @@ run "customer_certificate" {
     )
     error_message = "The operator and rotation are on, and NGINX is off."
   }
+  assert {
+    condition     = length(azurerm_dns_zone.apps) == 0 && !contains(keys(azurerm_role_assignment.onboarding), "cert-manager-dns")
+    error_message = "cert-manager has no domain to validate, so there is no public zone and no access to one."
+  }
 }
 
 run "no_customer_certificate_by_default" {
@@ -638,8 +643,43 @@ run "customer_certificate_needs_private_mode" {
     target = [azapi_update_resource.application_routing]
   }
   variables {
-    onboarding = "terraform"
-    location   = "eastus2"
+    onboarding            = "terraform"
+    location              = "eastus2"
+    apps_dns_zone_enabled = false
+    ingress_certificate = {
+      key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
+      name         = "apps-wildcard"
+    }
+  }
+  expect_failures = [var.ingress_certificate]
+}
+
+run "customer_certificate_needs_terraform_onboarding" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_mode          = "aks_private"
+    onboarding            = "template"
+    apps_dns_zone_enabled = false
+    ingress_certificate = {
+      key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
+      name         = "apps-wildcard"
+    }
+  }
+  expect_failures = [var.ingress_certificate]
+}
+
+run "customer_certificate_needs_no_public_zone" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_mode = "aks_private"
+    onboarding   = "terraform"
+    location     = "eastus2"
     ingress_certificate = {
       key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
       name         = "apps-wildcard"
