@@ -108,11 +108,11 @@ locals {
       }
     } : {},
     # A certificate's private key is the secret of the same name.
-    var.ingress_certificate == null ? {} : {
-      gateway-certificate = {
+    var.ingress_certificates == null ? {} : {
+      for name in var.ingress_certificates.names : "gateway-certificate-${name}" => {
         identity     = "gateway", role = local.role_ids.key_vault_secrets_user
-        scope        = "${var.ingress_certificate.key_vault_id}/secrets/${var.ingress_certificate.name}"
-        subscription = split("/", var.ingress_certificate.key_vault_id)[2]
+        scope        = "${var.ingress_certificates.key_vault_id}/secrets/${name}"
+        subscription = split("/", var.ingress_certificates.key_vault_id)[2]
       }
     },
   )

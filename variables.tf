@@ -83,32 +83,35 @@ variable "ingress_private_ip" {
   }
 }
 
-variable "ingress_certificate" {
-  description = "Serve the apps with a certificate the customer issues and renews in their own Key Vault, such as through its DigiCert integration, instead of one cert-manager requests. The certificate covers *.<apps_domain> and its private key is exportable. The vault uses Azure RBAC, and the cluster's network reaches it. The gateway's identity gets Key Vault Secrets User on this one certificate's secret. Needs ingress_mode = aks_private, onboarding = terraform and apps_dns_zone_enabled = false"
+variable "ingress_certificates" {
+  description = "Serve the apps with certificates the customer issues and renews in their own Key Vault, such as through its DigiCert integration, instead of a wildcard cert-manager requests. Each app has its own certificate, named after the first label of its hostname: acme-demo-staging covers acme-demo-staging.<apps_domain>. The private keys are exportable. The vault uses Azure RBAC, and the cluster's network reaches it. The gateway's identity gets Key Vault Secrets User on these certificates' secrets only. Needs ingress_mode = aks_private, onboarding = terraform and apps_dns_zone_enabled = false"
   type = object({
     key_vault_id = string
-    name         = string
+    names        = set(string)
   })
   default = null
 
   validation {
-    condition     = var.ingress_certificate == null || can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.KeyVault/vaults/[^/]+$", var.ingress_certificate.key_vault_id))
-    error_message = "ingress_certificate.key_vault_id is a Key Vault's resource ID."
+    condition     = var.ingress_certificates == null || can(regex("^/subscriptions/[^/]+/resourceGroups/[^/]+/providers/Microsoft.KeyVault/vaults/[^/]+$", var.ingress_certificates.key_vault_id))
+    error_message = "ingress_certificates.key_vault_id is a Key Vault's resource ID."
   }
 
   validation {
-    condition     = var.ingress_certificate == null || can(regex("^[0-9A-Za-z-]{1,127}$", var.ingress_certificate.name))
-    error_message = "ingress_certificate.name is the certificate's name in the vault, without a version."
+    condition = var.ingress_certificates == null || try(
+      length(var.ingress_certificates.names) > 0 &&
+      alltrue([for name in var.ingress_certificates.names : can(regex("^[a-z][a-z0-9]*(-[a-z0-9]+)*$", name)) && length(name) <= 47]),
+    false)
+    error_message = "ingress_certificates.names holds at least one name. Each is the first label of an app's hostname: lowercase letters, digits and single hyphens, at most 47 characters."
   }
 
   validation {
-    condition     = var.ingress_certificate == null || (var.ingress_mode == "aks_private" && var.onboarding == "terraform")
-    error_message = "ingress_certificate needs ingress_mode = aks_private and onboarding = terraform."
+    condition     = var.ingress_certificates == null || (var.ingress_mode == "aks_private" && var.onboarding == "terraform")
+    error_message = "ingress_certificates needs ingress_mode = aks_private and onboarding = terraform."
   }
 
   validation {
-    condition     = var.ingress_certificate == null || !var.apps_dns_zone_enabled
-    error_message = "ingress_certificate needs apps_dns_zone_enabled = false. The public zone and cert-manager's access to it only serve Let's Encrypt."
+    condition     = var.ingress_certificates == null || !var.apps_dns_zone_enabled
+    error_message = "ingress_certificates needs apps_dns_zone_enabled = false. The public zone and cert-manager's access to it only serve Let's Encrypt."
   }
 }
 

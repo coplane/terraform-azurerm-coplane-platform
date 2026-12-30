@@ -18,7 +18,7 @@ locals {
     bundle-push  = local.onboarded_in_terraform ? "sync-platform" : "bundle-push"
     }, local.use_agc ? {
     alb = "alb"
-    } : {}, var.ingress_certificate == null ? {} : {
+    } : {}, var.ingress_certificates == null ? {} : {
     gateway = "gateway"
   })
 
@@ -35,7 +35,7 @@ locals {
     image-updater = { namespace = "argocd", service_account = "argocd-image-updater-controller" }
     }, local.use_agc ? {
     alb = { namespace = "azure-alb-system", service_account = "alb-controller-sa" }
-    } : {}, var.ingress_certificate == null ? {} : {
+    } : {}, var.ingress_certificates == null ? {} : {
     gateway = { namespace = "platform-ingress", service_account = "apps-gateway-certificate" }
   })
 

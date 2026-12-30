@@ -588,17 +588,20 @@ run "customer_certificate" {
     onboarding            = "terraform"
     location              = "eastus2"
     apps_dns_zone_enabled = false
-    ingress_certificate = {
+    ingress_certificates = {
       key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
-      name         = "apps-wildcard"
+      names        = ["acme-demo-staging", "acme-tools-staging"]
     }
   }
   assert {
     condition = (
-      azurerm_role_assignment.onboarding["gateway-certificate"].scope == "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates/secrets/apps-wildcard" &&
-      azurerm_role_assignment.onboarding["gateway-certificate"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000009/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6"
+      toset([for key, role in azurerm_role_assignment.onboarding : role.scope if startswith(key, "gateway-certificate")]) == toset([
+        for name in ["acme-demo-staging", "acme-tools-staging"] :
+        "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates/secrets/${name}"
+      ]) &&
+      azurerm_role_assignment.onboarding["gateway-certificate-acme-demo-staging"].role_definition_id == "/subscriptions/00000000-0000-0000-0000-000000000009/providers/Microsoft.Authorization/roleDefinitions/4633458b-17de-408a-b874-0445c86b69e6"
     )
-    error_message = "The gateway reads this one certificate, not the rest of the customer's vault."
+    error_message = "The gateway reads these certificates, not the rest of the customer's vault."
   }
   assert {
     condition     = azurerm_federated_identity_credential.controller["gateway"].subject == "system:serviceaccount:platform-ingress:apps-gateway-certificate"
@@ -633,7 +636,7 @@ run "no_customer_certificate_by_default" {
       length(azurerm_kubernetes_cluster.this.key_vault_secrets_provider) == 0 &&
       !contains(keys(azurerm_federated_identity_credential.controller), "gateway")
     )
-    error_message = "Without ingress_certificate, nothing changes on existing clusters."
+    error_message = "Without ingress_certificates, nothing changes on existing clusters."
   }
 }
 
@@ -646,12 +649,12 @@ run "customer_certificate_needs_private_mode" {
     onboarding            = "terraform"
     location              = "eastus2"
     apps_dns_zone_enabled = false
-    ingress_certificate = {
+    ingress_certificates = {
       key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
-      name         = "apps-wildcard"
+      names        = ["acme-demo-staging"]
     }
   }
-  expect_failures = [var.ingress_certificate]
+  expect_failures = [var.ingress_certificates]
 }
 
 run "customer_certificate_needs_terraform_onboarding" {
@@ -663,12 +666,12 @@ run "customer_certificate_needs_terraform_onboarding" {
     ingress_mode          = "aks_private"
     onboarding            = "template"
     apps_dns_zone_enabled = false
-    ingress_certificate = {
+    ingress_certificates = {
       key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
-      name         = "apps-wildcard"
+      names        = ["acme-demo-staging"]
     }
   }
-  expect_failures = [var.ingress_certificate]
+  expect_failures = [var.ingress_certificates]
 }
 
 run "customer_certificate_needs_no_public_zone" {
@@ -680,10 +683,28 @@ run "customer_certificate_needs_no_public_zone" {
     ingress_mode = "aks_private"
     onboarding   = "terraform"
     location     = "eastus2"
-    ingress_certificate = {
+    ingress_certificates = {
       key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
-      name         = "apps-wildcard"
+      names        = ["acme-demo-staging"]
     }
   }
-  expect_failures = [var.ingress_certificate]
+  expect_failures = [var.ingress_certificates]
+}
+
+run "customer_certificates_are_named_after_hostnames" {
+  command = plan
+  plan_options {
+    target = [azapi_update_resource.application_routing]
+  }
+  variables {
+    ingress_mode          = "aks_private"
+    onboarding            = "terraform"
+    location              = "eastus2"
+    apps_dns_zone_enabled = false
+    ingress_certificates = {
+      key_vault_id = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/g/providers/Microsoft.KeyVault/vaults/certificates"
+      names        = ["acme-demo-staging.apps.example.com"]
+    }
+  }
+  expect_failures = [var.ingress_certificates]
 }
