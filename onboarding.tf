@@ -107,6 +107,14 @@ locals {
         identity = "cert-manager", role = local.role_ids.dns_zone_contributor, scope = azurerm_dns_zone.apps[0].id
       }
     } : {},
+    # A certificate's private key is the secret of the same name.
+    var.ingress_certificates == null ? {} : {
+      for name in var.ingress_certificates.names : "gateway-certificate-${name}" => {
+        identity     = "gateway", role = local.role_ids.key_vault_secrets_user
+        scope        = "${var.ingress_certificates.key_vault_id}/secrets/${name}"
+        subscription = split("/", var.ingress_certificates.key_vault_id)[2]
+      }
+    },
   )
 }
 

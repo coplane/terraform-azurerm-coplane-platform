@@ -88,6 +88,11 @@ output "platform_settings" {
       ingressPrivateIP = local.ingress_private_ip
       podCIDR          = var.pod_cidr
     },
+    var.ingress_certificates == null ? {} : {
+      ingressCertificateVault    = "https://${reverse(split("/", var.ingress_certificates.key_vault_id))[0]}.vault.azure.net"
+      ingressCertificateNames    = join(",", sort(var.ingress_certificates.names))
+      ingressCertificateClientID = local.identities["gateway"].client_id
+    },
   )
 }
 
